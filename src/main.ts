@@ -206,6 +206,8 @@ const legSpring = new LegSpring(puppet);
 const controlBar = new ControlBar(puppet.root.position, {
   // 板必须高于头顶挂环，否则 head 丝线长度为负/退化
   height: puppet.anchors.ring.y + 0.35,
+  // 木偶面朝 +z（相机侧），板放在身后 −z，丝线从后上方斜拉
+  behind: -0.2,
 });
 scene.add(controlBar.group);
 const strings = new StringSet(puppet, controlBar);

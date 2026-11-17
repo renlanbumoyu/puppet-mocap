@@ -81,4 +81,14 @@ describe('ControlBar', () => {
     expect(bar.group.position.equals(before)).toBe(true);
     expect(bar.group.visible).toBe(false);
   });
+
+  it('rests behind the root by the behind offset', () => {
+    const bar = new ControlBar({ x: 0, y: 0, z: 0 }, { behind: -0.2 });
+    expect(bar.group.position.z).toBeCloseTo(-0.2, 9);
+    const root = { x: 0, y: 0, z: 0.4 };
+    for (let i = 0; i < 240; i++) bar.update(STEP, root, motion());
+    expect(bar.group.position.z).toBeCloseTo(0.2, 6);
+    bar.reset(root);
+    expect(bar.group.position.z).toBeCloseTo(0.2, 9);
+  });
 });

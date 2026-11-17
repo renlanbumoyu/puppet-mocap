@@ -8,6 +8,7 @@ const TILT_LIMIT = (35 * Math.PI) / 180;
 
 export interface ControlBarOptions {
   height?: number;
+  behind?: number;
   stiffness?: number;
   damping?: number;
   tiltStiffness?: number;
@@ -18,6 +19,7 @@ export interface ControlBarOptions {
 export class ControlBar {
   readonly group = new THREE.Group();
   private readonly height: number;
+  private readonly behind: number;
   private readonly px: ScalarSpring;
   private readonly py: ScalarSpring;
   private readonly pz: ScalarSpring;
@@ -27,6 +29,7 @@ export class ControlBar {
 
   constructor(initialRoot: Vec3Like, options: ControlBarOptions = {}) {
     this.height = options.height ?? 1.6;
+    this.behind = options.behind ?? 0;
     const k = options.stiffness ?? 40;
     const c = options.damping ?? 8;
     const kt = options.tiltStiffness ?? 60;
@@ -41,7 +44,7 @@ export class ControlBar {
     };
     this.px = new ScalarSpring(pos, initialRoot.x);
     this.py = new ScalarSpring(pos, initialRoot.y + this.height);
-    this.pz = new ScalarSpring(pos, initialRoot.z);
+    this.pz = new ScalarSpring(pos, initialRoot.z + this.behind);
     this.tiltZ = new ScalarSpring(ang, 0);
     this.tiltX = new ScalarSpring(ang, 0);
 
@@ -67,7 +70,7 @@ export class ControlBar {
   reset(root: Vec3Like): void {
     this.px.reset(root.x);
     this.py.reset(root.y + this.height);
-    this.pz.reset(root.z);
+    this.pz.reset(root.z + this.behind);
     this.tiltZ.reset(0);
     this.tiltX.reset(0);
     this.syncTransform();
@@ -79,7 +82,7 @@ export class ControlBar {
     const step = Math.min(dt, 0.1);
     this.px.step(root.x, step);
     this.py.step(root.y + this.height, step);
-    this.pz.step(root.z, step);
+    this.pz.step(root.z + this.behind, step);
     this.tiltZ.step(Math.atan(-motion.acceleration.x / G), step);
     this.tiltX.step(Math.atan(motion.acceleration.z / G), step);
     this.syncTransform();
