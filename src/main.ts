@@ -31,6 +31,8 @@ import { createMarionette } from './puppet/createMarionette';
 import { MarionetteSprings } from './puppet/MarionetteSprings';
 import { validateRig } from './puppet/validateRig';
 import { setSuspension } from './secondary/suspension';
+import { RootMotion } from './secondary/RootMotion';
+import { LegSpring } from './secondary/LegSpring';
 
 type StatusState = 'ok' | 'warn' | 'err';
 
@@ -197,6 +199,8 @@ setSuspension(puppet.root);
 const params = new URLSearchParams(window.location.search);
 const recognizer = new GestureRecognizer();
 const locomotion = new Locomotion(puppet.root);
+const rootMotion = new RootMotion(puppet.root);
+const legSpring = new LegSpring(puppet);
 const manualInput = new ManualInput();
 const manualPose = new ManualPoseInput();
 manualPose.refresh(recognizer.settings);
@@ -276,6 +280,8 @@ function resetPose(): void {
   driver.reset();
   restoreRestPose();
   springs.reset();
+  rootMotion.reset();
+  legSpring.reset();
   flashStatus('已重置 · T-pose', 'ok');
   updateHud();
 }
@@ -284,6 +290,9 @@ function rebuildDriver(): void {
   driver.reset();
   restoreRestPose();
   springs.reset();
+  rootMotion.reset();
+  legSpring.reset();
+  legSpring.setEnabled(springs.isEnabled && !legsOn);
   driver = new MotionDriver(puppet.root, { hands: handsOn, legs: legsOn });
   updateHud();
 }
@@ -388,10 +397,19 @@ let fps = 0;
 let hudFrames = 0;
 let lastHudTime = performance.now();
 
+function soleClearance(): number {
+  puppet.root.updateMatrixWorld(true);
+  const left = new THREE.Box3().setFromObject(puppet.bones.get('footL')!);
+  const right = new THREE.Box3().setFromObject(puppet.bones.get('footR')!);
+  return Math.min(left.min.y, right.min.y);
+}
+
 function updateHud(): void {
   const info = renderer.info.render;
   const stats = validation.stats;
   const motion = locomotion.state;
+  const legSnap = legSpring.debugSnapshot();
+  const sole = soleClearance();
   const gesture = mode === 'manual-intent' ? null : lastGesture;
   const gestureActive =
     mode === 'manual-intent'
@@ -418,6 +436,9 @@ function updateHud(): void {
     `模式 <b>${INPUT_MODE_LABELS[mode]}</b>${pose} · 根 x <b>${motion.x.toFixed(2)}</b> · y <b>${motion.y.toFixed(2)}</b> · 意图 <b>${gestureActive}</b>`,
     `手势 候选 <b>${candidate}</b> · 分 ${scores}`,
     `门 <b>${gates}</b> · 计时 ${timers}`,
+    `根速度 <b>${rootMotion.velocity.x.toFixed(2)}</b> / <b>${rootMotion.velocity.y.toFixed(2)}</b> · 加速度 <b>${rootMotion.acceleration.x.toFixed(2)}</b> / <b>${rootMotion.acceleration.y.toFixed(2)}</b>`,
+    `腿弹簧 L <b>${legSnap.legs.L.pitchDeg.toFixed(1)}° / ${legSnap.legs.L.rollDeg.toFixed(1)}° / ${legSnap.legs.L.kneeDeg.toFixed(1)}° / ${legSnap.legs.L.footDeg.toFixed(1)}°</b> · R <b>${legSnap.legs.R.pitchDeg.toFixed(1)}° / ${legSnap.legs.R.rollDeg.toFixed(1)}° / ${legSnap.legs.R.kneeDeg.toFixed(1)}° / ${legSnap.legs.R.footDeg.toFixed(1)}°</b>`,
+    `鞋底净空 <b>${sole.toFixed(3)}</b> m · 腿弹簧 <b>${legSpring.isEnabled ? '开' : '关'}</b>`,
     `渲染 <b>${info.calls}</b> calls · <b>${info.triangles.toLocaleString()}</b> 三角形 · <b>${fps}</b> fps`,
     `手指 <b>${handsOn ? '开' : '关'}</b> · 腿部 <b>${legsOn ? '开' : '关'}</b> · 弹簧 <b>${springs.isEnabled ? '开' : '关'}</b> · <b>${paused ? '暂停' : '运行'}</b>`,
   ];
@@ -471,11 +492,14 @@ window.addEventListener('keydown', (event) => {
       bonesHelper.visible = !bonesHelper.visible;
       flashStatus(`骨骼叠加 ${bonesHelper.visible ? '开' : '关'}`, 'ok');
       break;
-    case 't':
-      springs.setEnabled(!springs.isEnabled);
-      flashStatus(`弹簧骨骼 ${springs.isEnabled ? '开' : '关'}`, 'ok');
+    case 't': {
+      const on = !springs.isEnabled;
+      springs.setEnabled(on);
+      legSpring.setEnabled(on && !legsOn);
+      flashStatus(`弹簧骨骼 ${on ? '开' : '关'}`, 'ok');
       updateHud();
       break;
+    }
     case 'h':
       handsOn = !handsOn;
       rebuildDriver();
@@ -516,8 +540,10 @@ function animate(now: number): void {
       intent = lastGesture.intent;
     }
     locomotion.update(dt, intent);
+    rootMotion.update(dt);
     driver.update(dt, mode === 'camera' ? source.frame : emptyFrame);
-    springs.update(dt);
+    springs.update(dt, rootMotion);
+    legSpring.update(dt, rootMotion);
   }
 
   const height = puppet.root.position.y;
@@ -555,6 +581,8 @@ window.__PUPPET_DEBUG__ = {
   puppet,
   validation,
   springs,
+  rootMotion,
+  legSpring,
   source,
   locomotion,
   manualInput,
@@ -603,6 +631,9 @@ window.__PUPPET_DEBUG__ = {
     pose: manualPose.poseName,
     manualIntent: manualInput.kind,
     root: locomotion.state,
+    rootMotion: rootMotion.snapshot(),
+    legSpring: legSpring.debugSnapshot(),
+    soleY: soleClearance(),
     paused,
     gestureTuning: recognizer.settings,
     locomotionTuning: locomotion.settings,

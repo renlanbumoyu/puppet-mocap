@@ -1,6 +1,6 @@
 # 弹簧骨骼落地设计 v1
 
-> 状态：**设计稿，2026-11-17；数学验证计划已细化；尚未写代码**
+> 状态：**已实现 v1，2026-11-17；L0–L2 数学验证通过（95 测试），浏览器数值验证通过；目视风格待确认**
 > 范围：围巾尾/挂环的平移惯性、悬垂腿的被动摆动；不包含提线、布料、碰撞体和完整物理引擎
 > 关联：[secondary-motion-discussion.md](./secondary-motion-discussion.md)、[puppet-rig-design.md](./puppet-rig-design.md)、[control-and-gameplay-design.md](./control-and-gameplay-design.md)
 
@@ -471,6 +471,15 @@ HUD 与测试读取同一个 `debugSnapshot()`，避免“面板显示一套、�
 | 4 | HUD、开关、reset、浏览器目视 | 数值门槛全过后，只确认木头感和拖尾风格 |
 
 先做 1 的纯数学测试，再接 Three.js 对象；不要先写视觉效果再补断言。
+
+### 9.1 实现状态（2026-11-17）
+
+- 步骤 1–4 代码已落地：`ScalarSpring`、`LegTargets`、`inertia`、`RootMotion`、`MarionetteSprings` 惯性、`LegSpring`、`suspension`，并接入 `main.ts`（动画顺序、reset、T 开关、HUD、`__PUPPET_DEBUG__`）。
+- `npm test`：14 文件 / 95 测试通过；`npm run typecheck`、`npm run build` 通过。
+- L2 几何：悬空基准 `root.y = 0.05` 在 `validateRig` 之后施加；方向移动与随机意图下鞋底 `minY >= 0.02`（实测最低约 0.046）；膝盖/脚掌相对 rest 的局部四元数 `y/z < 1e-9`；骨骼数 60、父链与网格数不变。
+- 浏览器数值验证：手动意图 right/up/down/left 全行程，`up` 到 `y≈0.85`、`down` 回到 `y=0.05`、水平到半径 ±1.1；reset 后 `root=(0,0.05)`、鞋底 0.05、弹簧时间归零；控制台无 error/warn。
+- 轴纯度说明：大腿是 `rest * qx(pitch) * qz(roll)`，两个小角度旋转复合后四元数会出现自然 Y 分量，这不是扭转；硬断言只针对膝盖/脚掌的纯 X。
+- 未完成：内嵌浏览器视口隐藏，截图不可用；木头感/拖尾风格需用户在可见浏览器里目视确认。真实摄像头手势验收仍待做。
 
 ---
 
