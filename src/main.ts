@@ -30,6 +30,7 @@ import { MotionDriver } from './motion/MotionDriver';
 import { createMarionette } from './puppet/createMarionette';
 import { MarionetteSprings } from './puppet/MarionetteSprings';
 import { validateRig } from './puppet/validateRig';
+import { setSuspension } from './secondary/suspension';
 
 type StatusState = 'ok' | 'warn' | 'err';
 
@@ -191,6 +192,7 @@ if (validation.warnings.length) {
 
 const springs = new MarionetteSprings(puppet);
 springs.setEnabled(true);
+setSuspension(puppet.root);
 
 const params = new URLSearchParams(window.location.search);
 const recognizer = new GestureRecognizer();
