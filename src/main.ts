@@ -35,6 +35,9 @@ import { RootMotion } from './secondary/RootMotion';
 import { LegSpring } from './secondary/LegSpring';
 import { ControlBar } from './secondary/ControlBar';
 import { StringSet } from './secondary/StringSet';
+import { createTheaterStage } from './scene/TheaterStage';
+import { StagePanel } from './debug/StagePanel';
+import { TheaterAudio } from './scene/TheaterAudio';
 
 type StatusState = 'ok' | 'warn' | 'err';
 
@@ -51,6 +54,9 @@ const statsEl = mustElement<HTMLDivElement>('stats');
 const bootEl = mustElement<HTMLDivElement>('boot');
 const overlayEl = mustElement<HTMLDivElement>('overlay');
 const tuningEl = mustElement<HTMLDivElement>('tuning');
+const stagePanelEl = mustElement<HTMLDivElement>('stagepanel');
+const muteEl = mustElement<HTMLButtonElement>('mute');
+const restoreEl = mustElement<HTMLButtonElement>('restorehud');
 
 const renderer = new THREE.WebGLRenderer({
   antialias: true,
@@ -81,22 +87,24 @@ if (bgContext) {
   bgTexture.colorSpace = THREE.SRGBColorSpace;
   scene.background = bgTexture;
 }
-scene.fog = new THREE.Fog(0x17120e, 4.6, 9.5);
+scene.fog = new THREE.Fog(0x0a0705, 12, 30);
 
 const camera = new THREE.PerspectiveCamera(
   38,
   window.innerWidth / window.innerHeight,
   0.05,
-  40,
+  60,
 );
-camera.position.set(2.05, 1.5, 3.15);
+const HOME_POSITION = new THREE.Vector3(0, 1.95, 9.8);
+const HOME_TARGET = new THREE.Vector3(0, 1.75, 0);
+camera.position.copy(HOME_POSITION);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0.84, 0);
+controls.target.copy(HOME_TARGET);
 controls.enableDamping = true;
 controls.dampingFactor = 0.065;
-controls.minDistance = 1.7;
-controls.maxDistance = 7;
+controls.minDistance = 1.2;
+controls.maxDistance = 14;
 controls.maxPolarAngle = Math.PI * 0.49;
 controls.update();
 
@@ -130,29 +138,8 @@ const rimLight = new THREE.DirectionalLight(0xffb070, 0.55);
 rimLight.position.set(-1.4, 2.4, -3);
 scene.add(rimLight);
 
-const stage = new THREE.Mesh(
-  new THREE.CylinderGeometry(1.4, 1.48, 0.09, 64),
-  new THREE.MeshStandardMaterial({
-    color: 0x3a2a1e,
-    roughness: 0.82,
-    metalness: 0.05,
-  }),
-);
-stage.position.y = -0.045;
-stage.receiveShadow = true;
-scene.add(stage);
-
-const stageRing = new THREE.Mesh(
-  new THREE.TorusGeometry(1.405, 0.006, 8, 64),
-  new THREE.MeshStandardMaterial({
-    color: 0xb08d57,
-    roughness: 0.38,
-    metalness: 0.85,
-  }),
-);
-stageRing.rotation.x = Math.PI / 2;
-stageRing.position.y = 0.002;
-scene.add(stageRing);
+const stage = createTheaterStage();
+scene.add(stage.group);
 
 const shadowCanvas = document.createElement('canvas');
 shadowCanvas.width = 256;
@@ -213,6 +200,54 @@ scene.add(controlBar.group);
 const strings = new StringSet(puppet, controlBar);
 scene.add(strings.group);
 strings.setResolution(window.innerWidth, window.innerHeight);
+
+let followPuppet = false;
+const stagePanel = new StagePanel({
+  container: stagePanelEl,
+  stage,
+  renderer,
+  controls,
+  camera,
+  home: { position: HOME_POSITION, target: HOME_TARGET },
+  isFollow: () => followPuppet,
+  setFollow: (follow) => {
+    followPuppet = follow;
+    if (!follow) {
+      controls.target.copy(HOME_TARGET);
+    }
+  },
+  onClean: () => setClean(true),
+});
+
+const audio = new TheaterAudio();
+function renderMute(): void {
+  const muted = audio.isMuted;
+  muteEl.classList.toggle('muted', muted);
+  muteEl.setAttribute('aria-pressed', String(!muted));
+  muteEl.querySelector('.mute-label')!.textContent = muted ? '声音 关' : '声音 开';
+  (muteEl.querySelector('.mute-wave') as SVGElement).style.opacity = muted ? '0.15' : '1';
+  (muteEl.querySelector('.mute-cross') as SVGElement).style.opacity = muted ? '1' : '0';
+}
+function setClean(clean: boolean): void {
+  document.body.classList.toggle('clean', clean);
+  restoreEl.classList.toggle('show', clean);
+}
+restoreEl.addEventListener('click', () => setClean(false));
+
+muteEl.addEventListener('click', () => {
+  audio.start();
+  audio.toggle();
+  renderMute();
+});
+const startAudioOnce = () => {
+  audio.start();
+  renderMute();
+  window.removeEventListener('pointerdown', startAudioOnce);
+  window.removeEventListener('keydown', startAudioOnce);
+};
+window.addEventListener('pointerdown', startAudioOnce);
+window.addEventListener('keydown', startAudioOnce);
+renderMute();
 const manualInput = new ManualInput();
 const manualPose = new ManualPoseInput();
 manualPose.refresh(recognizer.settings);
@@ -423,6 +458,7 @@ tuningPanel = new TuningPanel({
   onMode: applyMode,
   onPose: selectManualPose,
 });
+tuningPanel.setCollapsed(true);
 
 let fps = 0;
 let hudFrames = 0;
@@ -548,6 +584,9 @@ window.addEventListener('keydown', (event) => {
       rebuildDriver();
       flashStatus(`腿部驱动 ${legsOn ? '开' : '关'}`, 'ok');
       break;
+    case 'v':
+      setClean(!document.body.classList.contains('clean'));
+      break;
     default:
       break;
   }
@@ -562,10 +601,12 @@ window.addEventListener('resize', () => {
 });
 
 const clock = new THREE.Clock();
+const followScratch = new THREE.Vector3();
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.1);
+  const elapsed = clock.elapsedTime;
 
   if (!paused) {
     let intent = noIntent;
@@ -585,6 +626,19 @@ function animate(now: number): void {
     legSpring.update(dt, rootMotion);
     controlBar.update(dt, puppet.root.position, rootMotion);
     strings.update(dt);
+  }
+
+  stage.update(dt, elapsed);
+
+  if (followPuppet) {
+    followScratch.set(
+      puppet.root.position.x,
+      puppet.root.position.y + 0.85,
+      puppet.root.position.z,
+    );
+    followScratch.sub(controls.target).multiplyScalar(0.08);
+    controls.target.add(followScratch);
+    camera.position.add(followScratch);
   }
 
   const height = puppet.root.position.y;
@@ -626,6 +680,9 @@ window.__PUPPET_DEBUG__ = {
   legSpring,
   controlBar,
   strings,
+  stage,
+  stagePanel,
+  audio,
   source,
   locomotion,
   manualInput,
@@ -660,8 +717,20 @@ window.__PUPPET_DEBUG__ = {
   },
   setGestureTuning,
   setLocomotionTuning,
+  setStageLook: (patch: Parameters<typeof stage.setLook>[0]) => {
+    stage.setLook(patch);
+    stagePanel.refresh();
+    return stage.look;
+  },
+  setFollow: (follow: boolean) => {
+    followPuppet = follow;
+    stagePanel.refresh();
+    return followPuppet;
+  },
   getState: () => ({
     mode,
+    follow: followPuppet,
+    stageLook: { ...stage.look },
     active:
       mode === 'manual-intent'
         ? manualInput.kind

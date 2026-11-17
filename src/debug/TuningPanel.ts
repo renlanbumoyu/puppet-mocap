@@ -270,6 +270,8 @@ export class TuningPanel {
   private readonly modeButtons = new Map<InputMode, HTMLButtonElement>();
   private readonly poseButtons = new Map<SyntheticPoseName, HTMLButtonElement>();
   private readonly refreshers: Array<() => void> = [];
+  private bodyEl: HTMLElement | null = null;
+  private collapseBtn: HTMLButtonElement | null = null;
 
   constructor(options: TuningPanelOptions) {
     const container = options.container;
@@ -287,10 +289,11 @@ export class TuningPanel {
 
     const body = document.createElement('div');
     body.className = 'tuning-body';
+    this.bodyEl = body;
+    this.collapseBtn = collapse;
 
     collapse.addEventListener('click', () => {
-      const collapsed = body.classList.toggle('collapsed');
-      collapse.textContent = collapsed ? '展开' : '收起';
+      this.setCollapsed(!body.classList.contains('collapsed'));
     });
 
     const modeSection = document.createElement('div');
@@ -384,6 +387,12 @@ export class TuningPanel {
     }
 
     container.append(head, body);
+  }
+
+  setCollapsed(collapsed: boolean): void {
+    if (!this.bodyEl || !this.collapseBtn) return;
+    this.bodyEl.classList.toggle('collapsed', collapsed);
+    this.collapseBtn.textContent = collapsed ? '展开' : '收起';
   }
 
   setMode(mode: InputMode): void {
