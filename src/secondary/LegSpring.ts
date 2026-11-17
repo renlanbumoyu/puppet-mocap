@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Marionette } from '../puppet/createMarionette';
-import { computeLegTargets, LEG_LIMITS } from './LegTargets';
+import { computeLegTargets, LEG_LIMITS, SUSPENDED_HANG, type HangPose } from './LegTargets';
 import type { SpringMotion } from './RootMotion';
 import { ScalarSpring } from './ScalarSpring';
 
@@ -61,6 +61,7 @@ export class LegSpring {
   private time = 0;
   private enabled = true;
   private phaseEnabled = true;
+  private hangPose: HangPose = { ...SUSPENDED_HANG };
 
   private readonly hips: THREE.Bone | null;
   private readonly legs: Record<'L' | 'R', LegBones | null>;
@@ -107,6 +108,14 @@ export class LegSpring {
     this.phaseEnabled = on;
   }
 
+  setHangPose(pose: Partial<HangPose>): void {
+    this.hangPose = { ...this.hangPose, ...pose };
+  }
+
+  getHangPose(): Readonly<HangPose> {
+    return this.hangPose;
+  }
+
   reset(): void {
     this.time = 0;
     for (const side of ['L', 'R'] as const) {
@@ -143,6 +152,7 @@ export class LegSpring {
       const targets = computeLegTargets(this.vLocal, this.aLocal, this.time, {
         side,
         phaseEnabled: this.phaseEnabled,
+        hangPose: this.hangPose,
       });
 
       const pitch = springs.pitch.step(targets.pitch, step);

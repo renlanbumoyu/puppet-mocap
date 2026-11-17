@@ -56,14 +56,14 @@ function randomMotion(seed: number): SpringMotion {
 }
 
 describe('LegSpring', () => {
-  it('settles to the resting knee bend with no motion', () => {
+  it('settles to the suspended hang pose with no motion', () => {
     const { legs } = setup();
     run(legs, ZERO, 2);
     const { L } = legs.debugSnapshot().legs;
-    expect(Math.abs(L.pitchDeg)).toBeLessThan(0.01);
+    expect(L.pitchDeg).toBeCloseTo(6, 1);
     expect(Math.abs(L.rollDeg)).toBeLessThan(0.01);
-    expect(L.kneeDeg).toBeCloseTo(3, 1);
-    expect(L.footDeg).toBeCloseTo(-2.55, 1);
+    expect(L.kneeDeg).toBeCloseTo(15, 1);
+    expect(L.footDeg).toBeCloseTo(-8, 1);
   });
 
   it('follows the documented velocity signs', () => {

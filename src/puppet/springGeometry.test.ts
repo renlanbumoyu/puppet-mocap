@@ -114,4 +114,18 @@ describe('suspended puppet geometry', () => {
     });
     expect(afterMeshCount).toBe(meshCount);
   });
+
+  it('bends the knees backward into the hang pose', () => {
+    const ctx = setup();
+    ctx.puppet.root.updateMatrixWorld(true);
+    const foot = ctx.puppet.bones.get('footL')!;
+    const restZ = foot.getWorldPosition(new THREE.Vector3()).z;
+    const zero = { velocity: new THREE.Vector3(), acceleration: new THREE.Vector3() };
+    for (let i = 0; i < 120; i++) ctx.legs.update(STEP, zero);
+    ctx.puppet.root.updateMatrixWorld(true);
+    const hangZ = foot.getWorldPosition(new THREE.Vector3()).z;
+    expect(hangZ).toBeLessThan(restZ - 0.05);
+    expect(soleY(ctx.puppet, 'L')).toBeGreaterThanOrEqual(MIN_SOLE_Y);
+    expect(soleY(ctx.puppet, 'R')).toBeGreaterThanOrEqual(MIN_SOLE_Y);
+  });
 });

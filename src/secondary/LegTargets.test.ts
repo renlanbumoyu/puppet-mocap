@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeLegTargets,
   LEG_LIMITS,
+  SUSPENDED_HANG,
   type Vec3Like,
 } from './LegTargets';
 
@@ -89,5 +90,29 @@ describe('computeLegTargets', () => {
     expect(Number.isFinite(targets.knee)).toBe(true);
     expect(Number.isFinite(targets.foot)).toBe(true);
     expect(targets.pitch).toBeCloseTo(0.16 * 1.2, 12);
+  });
+});
+
+describe('computeLegTargets suspended hang', () => {
+  const HANG = { hangPose: SUSPENDED_HANG, phaseEnabled: false } as const;
+
+  it('rests at the documented hang pose', () => {
+    const targets = computeLegTargets(ZERO, ZERO, 0, HANG);
+    expect(targets.pitch).toBeCloseTo(6 * DEG, 12);
+    expect(targets.knee).toBeCloseTo(15 * DEG, 12);
+    expect(targets.foot).toBeCloseTo(-8 * DEG, 12);
+  });
+
+  it('adds motion on top of the hang pose', () => {
+    const targets = computeLegTargets(v(0, 0, 1.2), ZERO, 0, HANG);
+    expect(targets.pitch).toBeCloseTo(6 * DEG + 0.16 * 1.2, 12);
+    expect(targets.knee).toBeCloseTo(15 * DEG + 0.1 * 1.2, 12);
+  });
+
+  it('clamps knee and foot at the limits', () => {
+    const targets = computeLegTargets(v(100, -100, 100), ZERO, 0, HANG);
+    expect(targets.knee).toBeCloseTo(LEG_LIMITS.maxKnee, 12);
+    expect(targets.foot).toBeCloseTo(-LEG_LIMITS.maxFoot, 12);
+    expect(targets.pitch).toBeLessThanOrEqual(LEG_LIMITS.maxPitch);
   });
 });
