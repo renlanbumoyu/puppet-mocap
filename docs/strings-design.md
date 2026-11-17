@@ -303,9 +303,10 @@ footTarget  = hangPose.foot      + 运动项
 ## 7. 渲染
 
 - 用 `Line2` / `LineGeometry` / `LineMaterial`（`three/examples/jsm/lines`），Windows 下普通 `LineBasicMaterial.linewidth` 无效，必须 fat line。
-- 线宽草案 1.5 px；`LineMaterial.resolution` 随 resize 更新。
-- 颜色随张力比插值：松弛 hemp `#c9b896` → 绷紧亮 `#fff2d0`；`r ≥ 1` 时不透明度略增。
-- 每条线一个 `Line2`，每帧写 `N` 个粒子位置；`r ≥ 1` 时只写上下端两点（直线）。
+- **细金属丝（2026-11-17 用户反馈）**：线宽 1.0 px（草案 1.5 偏粗）；颜色改为冷钢灰 → 亮银，松弛 `#8f9aa6` → 绷紧 `#f3f6fa`，不透明度 0.6 → 0.95，模拟金属丝受光发亮。`LineMaterial` 无光照，金属感靠细线宽 + 冷色 + 绷紧提亮表达。
+- **段数与收敛**：每条 24 段 / 16 迭代（草案 8 段 / 5 迭代折线感重、尤其腿部长线）。静止残差 ~3e-3，移动峰值残差从 0.028 降到 0.0069，曲线平滑无折断。
+- **松弛→绷紧连续过渡**：`renderPoints` 在 `r ∈ [0.9, 1)` 用 smoothstep 把粒子连续混向理想直线，`r ≥ 1` 仍返回上下端两点。避免草案“`r ≥ 1` 硬切直线”的形状突跳。颜色用 smoothstep 在 `r ∈ [0.8, 1.0]` 渐变（草案线性窗口 0.85–1.0 偏突然）。
+- 每条线一个 `Line2`，每帧写 `N` 个粒子位置；`LineMaterial.resolution` 随 resize 更新。
 - 板挂点/骨端可加小黄铜珠（复用材质），增强“系线”感；可选。
 - 线与板 `renderOrder` 高于木偶但不透明；不做深度偏移冲突。
 

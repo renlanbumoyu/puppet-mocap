@@ -40,20 +40,24 @@ function flatten(points: Vec3Like[]): number[] {
   return out;
 }
 
+function smoothstep(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
 export class StringSet {
   readonly group = new THREE.Group();
   readonly entries: StringEntry[] = [];
   private enabled = true;
   private readonly scratchTop = new THREE.Vector3();
   private readonly scratchBottom = new THREE.Vector3();
-  private readonly slackColor = new THREE.Color(0xc9b896);
-  private readonly tautColor = new THREE.Color(0xfff2d0);
+  private readonly slackColor = new THREE.Color(0x8f9aa6);
+  private readonly tautColor = new THREE.Color(0xf3f6fa);
 
   constructor(
     private readonly marionette: Marionette,
     private readonly bar: ControlBar,
     attaches: StringAttach[] = DEFAULT_ATTACHES,
-    linewidth = 1.5,
+    linewidth = 1.0,
   ) {
     marionette.root.updateMatrixWorld(true);
     for (const config of attaches) {
@@ -62,8 +66,8 @@ export class StringSet {
       const top = bar.anchorWorld(config.barLocal, new THREE.Vector3());
       const bottom = bone.getWorldPosition(new THREE.Vector3());
       const rope = new Rope(top, bottom, {
-        segments: 8,
-        iterations: 5,
+        segments: 24,
+        iterations: 16,
         slack: config.slack ?? 0.06,
       });
       const geometry = new LineGeometry();
@@ -72,7 +76,7 @@ export class StringSet {
         color: this.slackColor.getHex(),
         linewidth,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.6,
       });
       material.resolution.set(1, 1);
       const line = new Line2(geometry, material);
@@ -103,9 +107,9 @@ export class StringSet {
       entry.bone.getWorldPosition(this.scratchBottom);
       entry.rope.update(dt, this.scratchTop, this.scratchBottom);
       entry.geometry.setPositions(flatten(entry.rope.renderPoints()));
-      const t = THREE.MathUtils.clamp((entry.rope.tensionRatio - 0.85) / 0.15, 0, 1);
+      const t = smoothstep(THREE.MathUtils.clamp((entry.rope.tensionRatio - 0.8) / 0.2, 0, 1));
       entry.material.color.copy(this.slackColor).lerp(this.tautColor, t);
-      entry.material.opacity = 0.75 + 0.25 * t;
+      entry.material.opacity = 0.6 + 0.35 * t;
     }
   }
 
@@ -117,7 +121,7 @@ export class StringSet {
       entry.rope.reset(this.scratchTop, this.scratchBottom);
       entry.geometry.setPositions(flatten(entry.rope.renderPoints()));
       entry.material.color.copy(this.slackColor);
-      entry.material.opacity = 0.85;
+      entry.material.opacity = 0.6;
     }
   }
 

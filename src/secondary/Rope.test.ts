@@ -73,6 +73,35 @@ describe('Rope', () => {
     expect(pts[1]).toEqual(far);
   });
 
+  it('eases into the straight line just below taut (no snap)', () => {
+    const top = { x: 0, y: 1.6, z: 0 };
+    const nominal = { x: 0, y: 0.4, z: 0 };
+    const near = { x: 0, y: 0.33, z: 0 };
+    const rope = new Rope(top, nominal, { segments: 24, slack: 0.06, iterations: 16 });
+    run(rope, top, near, 4);
+    const r = rope.tensionRatio;
+    expect(r).toBeGreaterThan(0.9);
+    expect(r).toBeLessThan(1);
+    const pts = rope.renderPoints();
+    expect(pts.length).toBeGreaterThan(2);
+    let dev = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const t = i / (pts.length - 1);
+      const lx = top.x + (near.x - top.x) * t;
+      const ly = top.y + (near.y - top.y) * t;
+      const lz = top.z + (near.z - top.z) * t;
+      dev = Math.max(dev, Math.hypot(pts[i].x - lx, pts[i].y - ly, pts[i].z - lz));
+    }
+    expect(dev).toBeLessThan(1e-3);
+    expect(pts[0].x).toBeCloseTo(top.x, 12);
+    expect(pts[0].y).toBeCloseTo(top.y, 12);
+    expect(pts[0].z).toBeCloseTo(top.z, 12);
+    const last = pts[pts.length - 1];
+    expect(last.x).toBeCloseTo(near.x, 12);
+    expect(last.y).toBeCloseTo(near.y, 12);
+    expect(last.z).toBeCloseTo(near.z, 12);
+  });
+
   it('bows sideways when near-vertical and slack', () => {
     const top = { x: 0, y: 1.6, z: 0 };
     const bottom = { x: 0, y: 0.4, z: 0 };

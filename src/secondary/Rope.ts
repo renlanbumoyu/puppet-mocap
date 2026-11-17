@@ -17,6 +17,15 @@ export interface RopeOptions {
 const DEFAULT_SUBSTEP = 1 / 60;
 const DEFAULT_MAX_SUBSTEPS = 6;
 const REST_BOW = 0.001;
+const TAUT_BLEND_START = 0.9;
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+function smoothstep(t: number): number {
+  return t * t * (3 - 2 * t);
+}
 
 function distance(a: Vec3Like, b: Vec3Like): number {
   const dx = b.x - a.x;
@@ -173,15 +182,26 @@ export class Rope {
   }
 
   renderPoints(): Vec3Like[] {
-    if (this.tensionRatio >= 1) {
+    const r = this.tensionRatio;
+    if (r >= 1) {
       return [
         { x: this.top.x, y: this.top.y, z: this.top.z },
         { x: this.bottom.x, y: this.bottom.y, z: this.bottom.z },
       ];
     }
+    // 接近绷紧时把粒子连续混向理想直线，避免松弛→绷紧的形状突跳
+    const s = smoothstep(clamp01((r - TAUT_BLEND_START) / (1 - TAUT_BLEND_START)));
+    const n = this.segments;
     const out: Vec3Like[] = [];
-    for (let i = 0; i < this.segments; i++) {
-      out.push(this.readPoint(i, { x: 0, y: 0, z: 0 }));
+    for (let i = 0; i < n; i++) {
+      const p = this.readPoint(i, { x: 0, y: 0, z: 0 });
+      if (s > 0) {
+        const t = i / (n - 1);
+        p.x += (this.top.x + (this.bottom.x - this.top.x) * t - p.x) * s;
+        p.y += (this.top.y + (this.bottom.y - this.top.y) * t - p.y) * s;
+        p.z += (this.top.z + (this.bottom.z - this.top.z) * t - p.z) * s;
+      }
+      out.push(p);
     }
     return out;
   }
