@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { Marionette, SpringBoneData } from './createMarionette';
+import { computeScarfInertia, type InertiaGains } from '../secondary/inertia';
+import type { SpringMotion } from '../secondary/RootMotion';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -8,10 +10,30 @@ const MAX_OMEGA = 20;
 const FORWARD_BIAS = 0.04;
 const STEP_CLAMP = 0.25;
 
+const ZERO_MOTION: SpringMotion = {
+  velocity: new THREE.Vector3(),
+  acceleration: new THREE.Vector3(),
+};
+
+const SCARF_GAINS: Record<'L' | 'R', InertiaGains[]> = {
+  L: [
+    { inertiaV: 0.065, inertiaA: 0.012 },
+    { inertiaV: 0.055, inertiaA: 0.01 },
+  ],
+  R: [
+    { inertiaV: 0.06, inertiaA: 0.011 },
+    { inertiaV: 0.05, inertiaA: 0.009 },
+  ],
+};
+
+const RING_GAINS: InertiaGains = { inertiaV: 0.03, inertiaA: 0.006 };
+
 function applyAngularSpring(
   spring: SpringBoneData,
   wind: THREE.Vector3,
   dt: number,
+  motion: SpringMotion,
+  gains: InertiaGains,
 ): void {
   const parent = spring.bone.parent;
   if (!parent) return;
@@ -23,12 +45,16 @@ function applyAngularSpring(
     .applyQuaternion(parentWorldQuat)
     .normalize();
 
+  const inertia = computeScarfInertia(motion.velocity, motion.acceleration, gains);
   const targetWorld = restWorld
     .clone()
     .addScaledVector(DOWN, spring.gravity)
     .addScaledVector(wind, spring.windScale)
-    .addScaledVector(FORWARD, FORWARD_BIAS)
-    .normalize();
+    .addScaledVector(FORWARD, FORWARD_BIAS);
+  targetWorld.x += inertia.x;
+  targetWorld.y += inertia.y;
+  targetWorld.z += inertia.z;
+  targetWorld.normalize();
 
   const targetLocal = targetWorld
     .clone()
@@ -67,14 +93,18 @@ function applyAngularSpring(
   spring.bone.quaternion.premultiply(step).normalize();
 }
 
-function applyRingSpring(spring: SpringBoneData, t: number, dt: number): void {
+function applyRingSpring(
+  spring: SpringBoneData,
+  t: number,
+  dt: number,
+  motion: SpringMotion,
+  windEnabled: boolean,
+): void {
+  const swayX = windEnabled ? Math.sin(t * 0.8) * 0.075 : 0;
+  const swayZ = windEnabled ? Math.cos(t * 0.65) * 0.055 : 0;
+  const inertia = computeScarfInertia(motion.velocity, motion.acceleration, RING_GAINS);
   const target = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(
-      Math.sin(t * 0.8) * 0.075,
-      0,
-      Math.cos(t * 0.65) * 0.055,
-      'XYZ',
-    ),
+    new THREE.Euler(swayX + inertia.z, 0, swayZ - inertia.x, 'XYZ'),
   );
   const current = spring.bone.quaternion;
   const error = target.clone().multiply(current.clone().invert());
@@ -111,11 +141,21 @@ function applyRingSpring(spring: SpringBoneData, t: number, dt: number): void {
 export class MarionetteSprings {
   private time = 0;
   private enabled = true;
+  private windEnabled = true;
 
-  constructor(private readonly marionette: Marionette) {}
+  constructor(private readonly marionette: Marionette) {
+    for (const chain of marionette.springs) {
+      for (const spring of chain.springs) spring.restQuat.normalize();
+    }
+    marionette.ringSpring?.restQuat.normalize();
+  }
 
   get isEnabled(): boolean {
     return this.enabled;
+  }
+
+  get isWindEnabled(): boolean {
+    return this.windEnabled;
   }
 
   setEnabled(on: boolean): void {
@@ -123,7 +163,12 @@ export class MarionetteSprings {
     if (!on) this.reset();
   }
 
+  setWindEnabled(on: boolean): void {
+    this.windEnabled = on;
+  }
+
   reset(): void {
+    this.time = 0;
     for (const chain of this.marionette.springs) {
       for (const spring of chain.springs) {
         spring.bone.quaternion.copy(spring.restQuat);
@@ -137,26 +182,61 @@ export class MarionetteSprings {
     }
   }
 
-  update(dt: number): void {
+  update(dt: number, motion: SpringMotion = ZERO_MOTION): void {
     if (!this.enabled) return;
     if (!Number.isFinite(dt) || dt <= 0) return;
     const step = Math.min(dt, 0.1);
     this.time += step;
 
-    const wind = new THREE.Vector3(
-      Math.sin(this.time * 1.1) * 0.22 + 0.05,
-      Math.sin(this.time * 0.7) * 0.03,
-      0,
-    );
+    const wind = this.windEnabled
+      ? new THREE.Vector3(
+          Math.sin(this.time * 1.1) * 0.22 + 0.05,
+          Math.sin(this.time * 0.7) * 0.03,
+          0,
+        )
+      : new THREE.Vector3();
 
     for (const chain of this.marionette.springs) {
       const localWind = wind.clone().multiplyScalar(Math.cos(chain.phase) * 0.5 + 0.5);
-      for (const spring of chain.springs) {
-        applyAngularSpring(spring, localWind, step);
-      }
+      chain.springs.forEach((spring, index) => {
+        const gains = SCARF_GAINS[chain.side][index] ?? SCARF_GAINS[chain.side][0]!;
+        applyAngularSpring(spring, localWind, step, motion, gains);
+      });
     }
 
     const ring = this.marionette.ringSpring;
-    if (ring) applyRingSpring(ring, this.time, step);
+    if (ring) applyRingSpring(ring, this.time, step, motion, this.windEnabled);
+  }
+
+  debugSnapshot(): {
+    enabled: boolean;
+    windEnabled: boolean;
+    time: number;
+    springs: { name: string; angleDeg: number; speed: number }[];
+  } {
+    const springs: { name: string; angleDeg: number; speed: number }[] = [];
+    for (const chain of this.marionette.springs) {
+      for (const spring of chain.springs) {
+        springs.push({
+          name: spring.bone.name,
+          angleDeg: THREE.MathUtils.radToDeg(spring.bone.quaternion.angleTo(spring.restQuat)),
+          speed: spring.velocity.length(),
+        });
+      }
+    }
+    const ring = this.marionette.ringSpring;
+    if (ring) {
+      springs.push({
+        name: ring.bone.name,
+        angleDeg: THREE.MathUtils.radToDeg(ring.bone.quaternion.angleTo(ring.restQuat)),
+        speed: ring.velocity.length(),
+      });
+    }
+    return {
+      enabled: this.enabled,
+      windEnabled: this.windEnabled,
+      time: this.time,
+      springs,
+    };
   }
 }
