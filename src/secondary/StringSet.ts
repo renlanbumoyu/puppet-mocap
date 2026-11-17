@@ -15,12 +15,13 @@ export interface StringAttach {
 
 export const DEFAULT_ATTACHES: StringAttach[] = [
   { name: 'head', barLocal: { x: 0, y: 0, z: 0 }, bone: 'ringBone' },
-  { name: 'wristL', barLocal: { x: -0.28, y: 0, z: 0 }, bone: 'handL' },
-  { name: 'wristR', barLocal: { x: 0.28, y: 0, z: 0 }, bone: 'handR' },
-  { name: 'kneeL', barLocal: { x: -0.12, y: 0, z: 0.05 }, bone: 'shinL' },
-  { name: 'kneeR', barLocal: { x: 0.12, y: 0, z: 0.05 }, bone: 'shinR' },
-  { name: 'shoulderL', barLocal: { x: -0.22, y: 0, z: -0.03 }, bone: 'upper_armL' },
-  { name: 'shoulderR', barLocal: { x: 0.22, y: 0, z: -0.03 }, bone: 'upper_armR' },
+  // rig 的 L 侧在世界 +x、R 侧在 −x（面向相机镜像），板挂点 x 须与骨骼同侧，否则丝线交叉
+  { name: 'wristL', barLocal: { x: 0.28, y: 0, z: 0 }, bone: 'handL' },
+  { name: 'wristR', barLocal: { x: -0.28, y: 0, z: 0 }, bone: 'handR' },
+  { name: 'kneeL', barLocal: { x: 0.12, y: 0, z: 0.05 }, bone: 'shinL' },
+  { name: 'kneeR', barLocal: { x: -0.12, y: 0, z: 0.05 }, bone: 'shinR' },
+  { name: 'shoulderL', barLocal: { x: 0.22, y: 0, z: -0.03 }, bone: 'upper_armL' },
+  { name: 'shoulderR', barLocal: { x: -0.22, y: 0, z: -0.03 }, bone: 'upper_armR' },
   { name: 'back', barLocal: { x: 0, y: 0, z: -0.1 }, bone: 'spine3' },
 ];
 

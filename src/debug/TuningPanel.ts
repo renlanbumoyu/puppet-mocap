@@ -29,6 +29,52 @@ interface LocomotionSliderSpec {
   patch: (value: number) => Partial<LocomotionTuning>;
 }
 
+export interface LegHangTuning {
+  thighPitchDeg: number;
+  kneeDeg: number;
+  footDeg: number;
+}
+
+interface HangSliderSpec {
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  digits: number;
+  value: (tuning: LegHangTuning) => number;
+  patch: (value: number) => Partial<LegHangTuning>;
+}
+
+const HANG_SLIDERS: HangSliderSpec[] = [
+  {
+    label: '大腿前倾',
+    min: 0,
+    max: 15,
+    step: 0.1,
+    digits: 1,
+    value: (tuning) => tuning.thighPitchDeg,
+    patch: (value) => ({ thighPitchDeg: value }),
+  },
+  {
+    label: '膝盖弯曲',
+    min: 0,
+    max: 25,
+    step: 0.1,
+    digits: 1,
+    value: (tuning) => tuning.kneeDeg,
+    patch: (value) => ({ kneeDeg: value }),
+  },
+  {
+    label: '脚掌跖屈',
+    min: -8,
+    max: 0,
+    step: 0.1,
+    digits: 1,
+    value: (tuning) => tuning.footDeg,
+    patch: (value) => ({ footDeg: value }),
+  },
+];
+
 const GESTURE_SLIDERS: GestureSliderSpec[] = [
   {
     label: '进入角',
@@ -208,6 +254,8 @@ export interface TuningPanelOptions {
   onLocomotionTuning: (patch: Partial<LocomotionTuning>) => void;
   onMode: (mode: InputMode) => void;
   onPose: (name: SyntheticPoseName) => void;
+  getLegHang?: () => Readonly<LegHangTuning>;
+  onLegHang?: (patch: Partial<LegHangTuning>) => void;
 }
 
 const POSE_LABELS: Array<{ name: SyntheticPoseName; label: string }> = [
@@ -315,6 +363,24 @@ export class TuningPanel {
         () => spec.value(options.getLocomotionTuning()),
         (value) => options.onLocomotionTuning(spec.patch(value)),
       );
+    }
+
+    if (options.getLegHang && options.onLegHang) {
+      const getLegHang = options.getLegHang;
+      const onLegHang = options.onLegHang;
+      const hangGroup = this.addGroup(body, '悬垂位', false);
+      for (const spec of HANG_SLIDERS) {
+        this.addSlider(
+          hangGroup,
+          spec.label,
+          spec.min,
+          spec.max,
+          spec.step,
+          spec.digits,
+          () => spec.value(getLegHang()),
+          (value) => onLegHang(spec.patch(value)),
+        );
+      }
     }
 
     container.append(head, body);

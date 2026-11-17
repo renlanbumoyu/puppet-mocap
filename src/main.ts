@@ -33,6 +33,8 @@ import { validateRig } from './puppet/validateRig';
 import { setSuspension } from './secondary/suspension';
 import { RootMotion } from './secondary/RootMotion';
 import { LegSpring } from './secondary/LegSpring';
+import { ControlBar } from './secondary/ControlBar';
+import { StringSet } from './secondary/StringSet';
 
 type StatusState = 'ok' | 'warn' | 'err';
 
@@ -201,6 +203,14 @@ const recognizer = new GestureRecognizer();
 const locomotion = new Locomotion(puppet.root);
 const rootMotion = new RootMotion(puppet.root);
 const legSpring = new LegSpring(puppet);
+const controlBar = new ControlBar(puppet.root.position, {
+  // 板必须高于头顶挂环，否则 head 丝线长度为负/退化
+  height: puppet.anchors.ring.y + 0.35,
+});
+scene.add(controlBar.group);
+const strings = new StringSet(puppet, controlBar);
+scene.add(strings.group);
+strings.setResolution(window.innerWidth, window.innerHeight);
 const manualInput = new ManualInput();
 const manualPose = new ManualPoseInput();
 manualPose.refresh(recognizer.settings);
@@ -282,6 +292,8 @@ function resetPose(): void {
   springs.reset();
   rootMotion.reset();
   legSpring.reset();
+  controlBar.reset(puppet.root.position);
+  strings.reset();
   flashStatus('已重置 · T-pose', 'ok');
   updateHud();
 }
@@ -293,6 +305,8 @@ function rebuildDriver(): void {
   rootMotion.reset();
   legSpring.reset();
   legSpring.setEnabled(springs.isEnabled && !legsOn);
+  controlBar.reset(puppet.root.position);
+  strings.reset();
   driver = new MotionDriver(puppet.root, { hands: handsOn, legs: legsOn });
   updateHud();
 }
@@ -389,6 +403,21 @@ tuningPanel = new TuningPanel({
   getLocomotionTuning: () => locomotion.settings,
   onGestureTuning: setGestureTuning,
   onLocomotionTuning: setLocomotionTuning,
+  getLegHang: () => {
+    const hang = legSpring.getHangPose();
+    return {
+      thighPitchDeg: THREE.MathUtils.radToDeg(hang.thighPitch),
+      kneeDeg: THREE.MathUtils.radToDeg(hang.knee),
+      footDeg: THREE.MathUtils.radToDeg(hang.foot),
+    };
+  },
+  onLegHang: (patch) => {
+    const pose: Partial<{ thighPitch: number; knee: number; foot: number }> = {};
+    if (patch.thighPitchDeg !== undefined) pose.thighPitch = THREE.MathUtils.degToRad(patch.thighPitchDeg);
+    if (patch.kneeDeg !== undefined) pose.knee = THREE.MathUtils.degToRad(patch.kneeDeg);
+    if (patch.footDeg !== undefined) pose.foot = THREE.MathUtils.degToRad(patch.footDeg);
+    legSpring.setHangPose(pose);
+  },
   onMode: applyMode,
   onPose: selectManualPose,
 });
@@ -410,6 +439,10 @@ function updateHud(): void {
   const motion = locomotion.state;
   const legSnap = legSpring.debugSnapshot();
   const sole = soleClearance();
+  const barSnap = controlBar.debugSnapshot();
+  const stringSnaps = strings.debugSnapshot();
+  const maxTension = stringSnaps.reduce((m, s) => Math.max(m, s.tensionRatio), 0);
+  const maxResidual = stringSnaps.reduce((m, s) => Math.max(m, s.maxResidual), 0);
   const gesture = mode === 'manual-intent' ? null : lastGesture;
   const gestureActive =
     mode === 'manual-intent'
@@ -439,6 +472,7 @@ function updateHud(): void {
     `根速度 <b>${rootMotion.velocity.x.toFixed(2)}</b> / <b>${rootMotion.velocity.y.toFixed(2)}</b> · 加速度 <b>${rootMotion.acceleration.x.toFixed(2)}</b> / <b>${rootMotion.acceleration.y.toFixed(2)}</b>`,
     `腿弹簧 L <b>${legSnap.legs.L.pitchDeg.toFixed(1)}° / ${legSnap.legs.L.rollDeg.toFixed(1)}° / ${legSnap.legs.L.kneeDeg.toFixed(1)}° / ${legSnap.legs.L.footDeg.toFixed(1)}°</b> · R <b>${legSnap.legs.R.pitchDeg.toFixed(1)}° / ${legSnap.legs.R.rollDeg.toFixed(1)}° / ${legSnap.legs.R.kneeDeg.toFixed(1)}° / ${legSnap.legs.R.footDeg.toFixed(1)}°</b>`,
     `鞋底净空 <b>${sole.toFixed(3)}</b> m · 腿弹簧 <b>${legSpring.isEnabled ? '开' : '关'}</b>`,
+    `提线板 倾 <b>${barSnap.tiltDeg.toFixed(1)}°</b> / 侧 <b>${barSnap.sideDeg.toFixed(1)}°</b> · 丝线 <b>${stringSnaps.length}</b> 根 · 最大张力比 <b>${maxTension.toFixed(3)}</b> · 残差 <b>${maxResidual.toExponential(1)}</b>`,
     `渲染 <b>${info.calls}</b> calls · <b>${info.triangles.toLocaleString()}</b> 三角形 · <b>${fps}</b> fps`,
     `手指 <b>${handsOn ? '开' : '关'}</b> · 腿部 <b>${legsOn ? '开' : '关'}</b> · 弹簧 <b>${springs.isEnabled ? '开' : '关'}</b> · <b>${paused ? '暂停' : '运行'}</b>`,
   ];
@@ -496,6 +530,8 @@ window.addEventListener('keydown', (event) => {
       const on = !springs.isEnabled;
       springs.setEnabled(on);
       legSpring.setEnabled(on && !legsOn);
+      controlBar.setEnabled(on);
+      strings.setEnabled(on);
       flashStatus(`弹簧骨骼 ${on ? '开' : '关'}`, 'ok');
       updateHud();
       break;
@@ -520,6 +556,7 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  strings.setResolution(window.innerWidth, window.innerHeight);
 });
 
 const clock = new THREE.Clock();
@@ -544,6 +581,8 @@ function animate(now: number): void {
     driver.update(dt, mode === 'camera' ? source.frame : emptyFrame);
     springs.update(dt, rootMotion);
     legSpring.update(dt, rootMotion);
+    controlBar.update(dt, puppet.root.position, rootMotion);
+    strings.update(dt);
   }
 
   const height = puppet.root.position.y;
@@ -583,6 +622,8 @@ window.__PUPPET_DEBUG__ = {
   springs,
   rootMotion,
   legSpring,
+  controlBar,
+  strings,
   source,
   locomotion,
   manualInput,
@@ -634,6 +675,8 @@ window.__PUPPET_DEBUG__ = {
     rootMotion: rootMotion.snapshot(),
     legSpring: legSpring.debugSnapshot(),
     soleY: soleClearance(),
+    controlBar: controlBar.debugSnapshot(),
+    strings: strings.debugSnapshot(),
     paused,
     gestureTuning: recognizer.settings,
     locomotionTuning: locomotion.settings,

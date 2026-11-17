@@ -42,6 +42,21 @@ describe('StringSet', () => {
     expect(strings.group.children).toHaveLength(8);
   });
 
+  it('keeps left/right strings on the same side (no crossing)', () => {
+    const ctx = setup();
+    ctx.bar.reset(ctx.puppet.root.position);
+    ctx.strings.reset();
+    ctx.puppet.root.updateMatrixWorld(true);
+    const top = new THREE.Vector3();
+    const bottom = new THREE.Vector3();
+    for (const entry of ctx.strings.entries) {
+      if (!/[LR]$/.test(entry.config.name)) continue;
+      ctx.bar.anchorWorld(entry.config.barLocal, top);
+      entry.bone.getWorldPosition(bottom);
+      expect(Math.sign(top.x)).toBe(Math.sign(bottom.x));
+    }
+  });
+
   it('pins endpoints exactly to bar anchors and bones', () => {
     const ctx = setup();
     simulate(ctx, 120);
