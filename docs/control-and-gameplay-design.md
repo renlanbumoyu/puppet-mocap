@@ -1,9 +1,9 @@
 # 玩法与控制设计（占位稿）
 
-> 状态：**占位稿；手势部分已拆出（2026-11-15），玩法与场景待细化；已确认“腿部不做动捕、木偶悬空”，`hips` 迁移降级为可选架构整理（2026-11-17，Wiggle 实测不需要）；弹簧方案见 spring-bones-design.md，尚未写代码**
-> 日期：2026-11-15（2026-11-16 校正腿部现状并记录悬空方向）
+> 状态：**占位稿；手势部分已拆出（2026-11-15）；舞台/开幕式与玩法已细化为独立设计稿（2026-11-17，见下）；已确认“腿部不做动捕、木偶悬空”，`hips` 迁移降级为可选架构整理；弹簧方案见 spring-bones-design.md**
+> 日期：2026-11-15（2026-11-17 拆出舞台与玩法设计稿）
 > 约定：木偶 rig 已跑通；手势初稿见 [gesture-control-design.md](./gesture-control-design.md)
-> 关联：[gesture-control-design.md](./gesture-control-design.md)、[puppet-rig-design.md](./puppet-rig-design.md)、[spring-bones-design.md](./spring-bones-design.md)、[phase-1-plan.md](./phase-1-plan.md)
+> 关联：[stage-and-opening-design.md](./stage-and-opening-design.md)（舞台+开幕式权威）、[game-loop-design.md](./game-loop-design.md)（玩法权威）、[gesture-control-design.md](./gesture-control-design.md)、[puppet-rig-design.md](./puppet-rig-design.md)、[spring-bones-design.md](./spring-bones-design.md)、[phase-1-plan.md](./phase-1-plan.md)
 > 本文只锁定已确认前提，不维护手势阈值与关卡细节
 
 ---
@@ -91,10 +91,10 @@ SceneVisuals       ScarfSpring / RingSpring / LegSpring（计划）→ 只读骨
 木偶跑起来之后，按这个顺序讨论：
 
 1. **手势语义**：初稿见 [gesture-control-design.md](./gesture-control-design.md)，左右屏幕语义可后改，上/下已确认映射身体高度（当前 `root.y`；`hips` 迁移为可选项），上举手高度仍可调；
-2. **根运动**：速度、转向速率、加速度、场地边界；
-3. **场地与镜头**：小舞台（半径 4 米）还是跑步机；镜头跟随方式；
-4. **加载与开场**：你提的"幕布闭合 → 小木偶从天而降 → 开始操作"，需要和加载进度、镜头运动一起设计；
-5. **玩法循环**：3 分钟内要完成什么、失败条件、计分；
+2. **根运动**：✅ 已设计——速度/加速度/场地边界按数学扩大，见 [game-loop-design.md](./game-loop-design.md) §3 与 [stage-and-opening-design.md](./stage-and-opening-design.md) §6（stageRadius 1.1→1.8、maxHeight 0.8→1.2）；
+3. **场地与镜头**：✅ 已设计——纯剧院舞台（不建竞技场盒）、隐形反弹边界、相机始终看向木偶，见 [stage-and-opening-design.md](./stage-and-opening-design.md) §3/§6/§7；
+4. **加载与开场**：✅ 已设计——幕布闭合遮加载→对开→木偶降落→亮相→提示→倒计时，含摄像头被拒回退，见 [stage-and-opening-design.md](./stage-and-opening-design.md) §8；
+5. **玩法循环**：✅ 已设计——躲避弹力球，3 心 + 6 关 + x/y 躲避面，伪物理反弹 + 落点预告 + 擦弹计分，见 [game-loop-design.md](./game-loop-design.md)；
 6. **反馈**：木偶前倾、腿摆、地面滚动、音效、尘埃；
 7. **教学**：如何在不看说明的情况下让评委理解"跨身指向 + 另一臂身前弯折"对应左/右移动；
 8. **手指**：主流程稳定后，评估是否值得开启 3 指 + 拇指驱动；
@@ -110,7 +110,7 @@ SceneVisuals       ScarfSpring / RingSpring / LegSpring（计划）→ 只读骨
 
 > 加载时间是幕布闭合，完成之后，小木偶从天而降，我们可以开始操作。
 
-这个想法同时解决了"加载等待"和"亮相"两个问题，阶段二细化时需要确认：
+这个想法同时解决了"加载等待"和"亮相"两个问题，**已在 [stage-and-opening-design.md](./stage-and-opening-design.md) §3/§8 细化**（3D 参数化幕布、曲线降落、18 根丝线随 root 同步、摄像头被拒回退）。原始待确认项：
 
 - 幕布是 2D 遮罩还是 3D 布料；
 - 降落是物理下落还是曲线动画；
