@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>木质提线木偶 · Rig 设计预览 v2</title>
+<style>
+  :root {
+    --ink: #ece5d8;
+    --muted: #a89f90;
+    --line: rgba(255,255,255,.09);
+    --panel: rgba(18,22,28,.74);
+    --accent: #d9a05b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #1b2027;
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    overflow: hidden;
+  }
+  canvas { display: block; }
+  .hud { position: fixed; inset: 0; pointer-events: none; }
+  .panel, .buttons, .hint { pointer-events: auto; }
+  .panel {
+    position: absolute; top: 22px; left: 22px; width: 292px;
+    padding: 18px 20px 16px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 18px 50px rgba(0,0,0,.35);
+  }
+  .kicker {
+    font-size: 10px; letter-spacing: .22em; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 7px;
+  }
+  h1 { font-size: 17px; margin: 0 0 4px; font-weight: 600; letter-spacing: .02em; }
+  .sub { font-size: 12px; color: var(--muted); margin-bottom: 14px; line-height: 1.5; }
+  .spec {
+    display: grid; grid-template-columns: 1fr auto; gap: 6px 12px;
+    font-size: 12px; padding-top: 12px; border-top: 1px solid var(--line);
+  }
+  .spec span:nth-child(odd) { color: var(--muted); }
+  .spec span:nth-child(even) { font-variant-numeric: tabular-nums; text-align: right; }
+  .note {
+    margin-top: 11px; font-size: 10px; line-height: 1.65;
+    color: #8b8377;
+  }
+  .note b { color: #b4a892; font-weight: 500; }
+  .buttons {
+    position: absolute; left: 22px; bottom: 22px;
+    display: flex; flex-wrap: wrap; gap: 8px; max-width: 460px;
+  }
+  button {
+    appearance: none; cursor: pointer;
+    padding: 8px 13px;
+    font: inherit; font-size: 12px;
+    color: var(--ink);
+    background: rgba(24,29,36,.8);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    backdrop-filter: blur(10px);
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  button:hover { background: rgba(42,49,59,.9); border-color: rgba(255,255,255,.18); }
+  button.on { background: rgba(217,160,91,.16); border-color: rgba(217,160,91,.55); color: #f3d8b4; }
+  .hint {
+    position: absolute; right: 22px; bottom: 22px;
+    font-size: 11px; color: var(--muted); text-align: right; line-height: 1.7;
+    background: rgba(18,22,28,.55); border: 1px solid var(--line);
+    padding: 9px 12px; border-radius: 10px; backdrop-filter: blur(10px);
+  }
+  #loading {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: #1b2027; color: var(--muted); font-size: 13px; letter-spacing: .05em;
+    z-index: 10; transition: opacity .4s; text-align: center; padding: 24px; line-height: 1.8;
+  }
+  #loading.gone { opacity: 0; pointer-events: none; }
+  @media (max-width: 700px) {
+    .panel { width: calc(100vw - 32px); left: 16px; top: 16px; }
+    .buttons { left: 16px; bottom: 16px; right: 16px; }
+    .hint { display: none; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.166.1/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="loading">正在加载 three.js 与木偶几何体…<br><span style="font-size:11px">如果长时间停在这里，请检查网络，或在本目录运行本地静态服务器。</span></div>
+
+<div class="hud">
+  <div class="panel">
+    <div class="kicker">Marionette Rig / v2</div>
+    <h1>木质提线木偶</h1>
+    <div class="sub">几何体块 + 球关节 + 3 指木手 + 骨链围巾。此页面只验证造型与骨骼契约，不含动捕与玩法。</div>
+    <div class="spec">
+      <span>身体总高 / 含环</span><span>1.60 / 1.62 m</span>
+      <span>头高 / 头身比</span><span>0.26 m · 1:6.2</span>
+      <span>肩高 / 髋高</span><span>1.23 / 0.86 m</span>
+      <span>臂展（含指）</span><span>1.64 m</span>
+      <span>骨骼总数 / 必需</span><span id="boneCount">—</span>
+      <span>可选骨骼</span><span id="optionalCount">—</span>
+      <span>预览三角形</span><span id="triCount">—</span>
+      <span>预览 draw calls</span><span id="callCount">—</span>
+    </div>
+    <div class="note">
+      预览使用高分段、未合批网格；手指为刚体、围巾尾为骨链蒙皮。正式生成器会降段、合并同骨部件，并把每只手合成一个蒙皮网格。<br>
+      <b>可选骨骼</b> = 手指 32 + 围巾 7 + 挂环 1 + 视觉脚 2。<br>
+      <b>弹簧骨骼</b>为预览假物理，作用于两条围巾尾和挂环；脚部弹簧需要落地碰撞，暂缓。
+    </div>
+  </div>
+
+  <div class="buttons">
+    <button id="btnPose" class="on">T-Pose</button>
+    <button id="btnBend">关节测试</button>
+    <button id="btnBones">显示骨骼</button>
+    <button id="btnSpring">弹簧骨骼</button>
+    <button id="btnRotate">自动旋转</button>
+    <button id="btnView">重置视角</button>
+  </div>
+
+  <div class="hint">
+    拖拽旋转 · 滚轮缩放 · 右键平移<br>
+    单文件预览；若模块被浏览器拦截，请在本目录运行 <code>npx serve</code>
+  </div>
+</div>
+
+<script>
+  // 模块加载失败时给出可读提示，而不是一直停在加载层
+  window.addEventListener('load', () => {
+    setTimeout(() => {
+      if (!window.__MARIONETTE_READY) {
+        const el = document.getElementById('loading');
+        if (el && !el.classList.contains('gone')) {
+          el.innerHTML = '加载超时。<br><span style="font-size:11px">请检查网络能否访问 cdn.jsdelivr.net，或在本目录运行 <code>npx serve</code> 后通过 http://localhost 打开。</span>';
+        }
+      }
+    }, 9000);
+  });
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// ─────────────────────────────────────────────────────────────
+// 1. 参数与材质
+// ─────────────────────────────────────────────────────────────
+const PALETTE = {
+  woodLight: '#C89B63',
+  woodDark:  '#7A5230',
+  scarf:     '#B4463C',
+  scarfDark: '#8E352E',
+  cheek:     '#C96B5B',
+  eye:       '#241C17',
+  highlight: '#FFF4E2',
+  brass:     '#B08D57',
+  stage:     '#343D4A',
+  backdrop:  '#1E242D',
+};
+
+const M = {
+  woodLight: new THREE.MeshStandardMaterial({ color: PALETTE.woodLight, roughness: 0.72, metalness: 0, flatShading: true }),
+  woodDark:  new THREE.MeshStandardMaterial({ color: PALETTE.woodDark,  roughness: 0.74, metalness: 0, flatShading: true }),
+  scarf:     new THREE.MeshStandardMaterial({ color: PALETTE.scarf,     roughness: 0.95, metalness: 0, flatShading: false }),
+  scarfDark: new THREE.MeshStandardMaterial({ color: PALETTE.scarfDark, roughness: 0.96, metalness: 0, flatShading: false }),
+  scarfCloth:new THREE.MeshStandardMaterial({ color: PALETTE.scarf,     roughness: 0.95, metalness: 0, flatShading: false, side: THREE.DoubleSide }),
+  cheek:     new THREE.MeshStandardMaterial({ color: PALETTE.cheek,     roughness: 0.80, metalness: 0, flatShading: false }),
+  eye:       new THREE.MeshStandardMaterial({ color: PALETTE.eye,       roughness: 0.25, metalness: 0, flatShading: false }),
+  highlight: new THREE.MeshBasicMaterial({ color: PALETTE.highlight, toneMapped: false }),
+  brass:     new THREE.MeshStandardMaterial({ color: PALETTE.brass,     roughness: 0.35, metalness: 0.9, flatShading: true }),
+};
+
+const UNIT_SPHERE = new THREE.SphereGeometry(1, 20, 14);
+const UP = new THREE.Vector3(0, 1, 0);
+const DOWN = new THREE.Vector3(0, -1, 0);
+const FORWARD = new THREE.Vector3(0, 0, 1);
+const AXIS_X = new THREE.Vector3(1, 0, 0);
+const AXIS_Z = new THREE.Vector3(0, 0, 1);
+
+// ─────────────────────────────────────────────────────────────
+// 2. 几何辅助
+// ─────────────────────────────────────────────────────────────
+function attach(parent, geometry, material, x = 0, y = 0, z = 0) {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+function rbox(parent, w, h, d, x, y, z, material, radius, rx = 0, ry = 0, rz = 0) {
+  const r = Math.min(
+    radius ?? Math.min(w, h, d) * 0.35,
+    Math.min(w, h, d) * 0.49
+  );
+  const g = new RoundedBoxGeometry(w, h, d, 3, r);
+  const mesh = attach(parent, g, material, x, y, z);
+  mesh.rotation.set(rx, ry, rz);
+  return mesh;
+}
+
+function sphere(parent, r, x, y, z, material) {
+  const mesh = attach(parent, UNIT_SPHERE, material, x, y, z);
+  mesh.scale.setScalar(r);
+  return mesh;
+}
+
+function ellipsoid(parent, rx, ry, rz, x, y, z, material) {
+  const mesh = attach(parent, UNIT_SPHERE, material, x, y, z);
+  mesh.scale.set(rx, ry, rz);
+  return mesh;
+}
+
+// 沿 Y 轴的锥形圆柱；rTop 在 +Y
+function cylY(parent, rTop, rBottom, h, x, y, z, material, seg = 16) {
+  return attach(parent, new THREE.CylinderGeometry(rTop, rBottom, h, seg, 1), material, x, y, z);
+}
+
+// 沿 ±X 的锥形圆柱；rNear 靠骨骼原点，rFar 靠远端
+function cylX(parent, rNear, rFar, len, dir, centerX, material, seg = 16) {
+  const g = new THREE.CylinderGeometry(rFar, rNear, len, seg, 1);
+  g.rotateZ(dir > 0 ? -Math.PI / 2 : Math.PI / 2);
+  return attach(parent, g, material, centerX, 0, 0);
+}
+
+// 沿 Z 的锥形圆柱；rFront 在 +Z
+function cylZ(parent, rFront, rBack, h, x, y, z, material, seg = 24) {
+  const g = new THREE.CylinderGeometry(rFront, rBack, h, seg, 1);
+  g.rotateX(Math.PI / 2);
+  return attach(parent, g, material, x, y, z);
+}
+
+// 沿 X 的等径圆柱（耳朵）
+function cylXAxis(parent, r, h, x, y, z, material, seg = 24) {
+  const g = new THREE.CylinderGeometry(r, r, h, seg, 1);
+  g.rotateZ(Math.PI / 2);
+  return attach(parent, g, material, x, y, z);
+}
+
+// 水平圆环（轴向 Y）
+function torusY(parent, R, tube, x, y, z, material, radial = 12, tubular = 40) {
+  const g = new THREE.TorusGeometry(R, tube, radial, tubular);
+  g.rotateX(Math.PI / 2);
+  return attach(parent, g, material, x, y, z);
+}
+
+// 指节：从骨骼原点到 dir * length，用胶囊包住整段
+function capsuleSegment(parent, dir, length, radius, material) {
+  const d = dir.clone().normalize();
+  const cylinder = Math.max(length - radius * 2, 0.0005);
+  const g = new THREE.CapsuleGeometry(radius, cylinder, 4, 8);
+  const mesh = new THREE.Mesh(g, material);
+  mesh.quaternion.copy(new THREE.Quaternion().setFromUnitVectors(UP, d));
+  mesh.position.copy(d).multiplyScalar(length * 0.5);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+function smoothstep(x) {
+  x = THREE.MathUtils.clamp(x, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
+// ─────────────────────────────────────────────────────────────
+// 3. 骨骼与部件
+// ─────────────────────────────────────────────────────────────
+const root = new THREE.Group();
+root.name = 'marionette-root';
+
+const bones = {};
+function addBone(name, parent, x, y, z, quat = null) {
+  const b = new THREE.Bone();
+  b.name = name;
+  b.position.set(x, y, z);
+  if (quat) b.quaternion.copy(quat);
+  parent.add(b);
+  bones[name] = b;
+  return b;
+}
+
+const hips = addBone('hips', root, 0, 0.86, 0);
+const spine1 = addBone('spine1', hips, 0, 0.10, 0);
+const spine2 = addBone('spine2', spine1, 0, 0.10, 0);
+const spine3 = addBone('spine3', spine2, 0, 0.12, 0);
+const neck = addBone('neck', spine3, 0, 0.10, 0);
+const head = addBone('head', neck, 0, 0.06, 0);
+
+// 躯干
+rbox(hips, 0.26, 0.13, 0.17, 0, 0.005, 0, M.woodLight, 0.032);
+torusY(hips, 0.09, 0.012, 0, 0.06, 0, M.woodDark, 10, 40);
+sphere(spine1, 0.075, 0, 0.015, 0, M.woodDark);
+rbox(spine3, 0.30, 0.24, 0.19, 0, -0.05, 0, M.woodLight, 0.042);
+// 胸扣移到胸侧，避开围巾尾；原位置会被布带背面遮住并穿出
+sphere(spine3, 0.010, -0.112, -0.03, 0.090, M.woodDark);
+sphere(spine3, 0.010,  0.112, -0.03, 0.090, M.woodDark);
+sphere(spine3, 0.05, 0, 0.085, 0, M.woodDark);
+// 脖子下探 20mm 进入胸腔，避免与胸顶 y=1.25 共面
+cylY(neck, 0.035, 0.035, 0.12, 0, 0.01, 0, M.woodDark, 20);
+
+// 手臂
+for (const side of ['L', 'R']) {
+  const s = side === 'L' ? 1 : -1;
+  const clavicle = addBone(`clavicle${side}`, spine3, 0.07 * s, 0.05, 0);
+  const upperArm = addBone(`upper_arm${side}`, clavicle, 0.15 * s, 0, 0);
+  const forearm = addBone(`forearm${side}`, upperArm, 0.24 * s, 0, 0);
+  const hand = addBone(`hand${side}`, forearm, 0.22 * s, 0, 0);
+
+  cylX(clavicle, 0.028, 0.028, 0.15, s, 0.075 * s, M.woodLight);
+
+  sphere(upperArm, 0.055, 0, 0, 0, M.woodDark);
+  cylX(upperArm, 0.048, 0.042, 0.24, s, 0.12 * s, M.woodLight);
+  sphere(upperArm, 0.050, 0.24 * s, 0, 0, M.woodDark);
+
+  cylX(forearm, 0.042, 0.036, 0.22, s, 0.11 * s, M.woodLight);
+  sphere(forearm, 0.040, 0.22 * s, 0, 0, M.woodDark);
+
+  // 手掌：薄掌面，厚度 50mm；手指沿 ±X 从掌端伸出
+  rbox(hand, 0.075, 0.050, 0.086, 0.0375 * s, 0, 0, M.woodLight, 0.018);
+
+  // 3 指 + 拇指，每指 4 节指骨；无小指
+  const digits = [
+    {
+      name: 'index',
+      base: new THREE.Vector3(0.070 * s, 0, 0.030),
+      segments: [
+        new THREE.Vector3(0.022 * s, 0, 0),
+        new THREE.Vector3(0.018 * s, 0, 0),
+        new THREE.Vector3(0.014 * s, 0, 0),
+        new THREE.Vector3(0.010 * s, 0, 0),
+      ],
+      radii: [0.0115, 0.0105, 0.0092, 0.0074],
+    },
+    {
+      name: 'middle',
+      base: new THREE.Vector3(0.072 * s, 0, 0.006),
+      segments: [
+        new THREE.Vector3(0.023 * s, 0, 0),
+        new THREE.Vector3(0.019 * s, 0, 0),
+        new THREE.Vector3(0.015 * s, 0, 0),
+        new THREE.Vector3(0.011 * s, 0, 0),
+      ],
+      radii: [0.0118, 0.0108, 0.0095, 0.0077],
+    },
+    {
+      name: 'ring',
+      base: new THREE.Vector3(0.069 * s, 0, -0.024),
+      segments: [
+        new THREE.Vector3(0.021 * s, 0, 0),
+        new THREE.Vector3(0.017 * s, 0, 0),
+        new THREE.Vector3(0.013 * s, 0, 0),
+        new THREE.Vector3(0.009 * s, 0, 0),
+      ],
+      radii: [0.0112, 0.0102, 0.0090, 0.0072],
+    },
+    {
+      name: 'thumb',
+      base: new THREE.Vector3(0.026 * s, 0, 0.042),
+      segments: [
+        new THREE.Vector3(0.010 * s, 0, 0.020),
+        new THREE.Vector3(0.008 * s, 0, 0.016),
+        new THREE.Vector3(0.006 * s, 0, 0.013),
+        new THREE.Vector3(0.004 * s, 0, 0.010),
+      ],
+      radii: [0.0125, 0.0113, 0.0100, 0.0084],
+    },
+  ];
+
+  for (const digit of digits) {
+    let parentBone = hand;
+    let joint = digit.base.clone();
+    for (let i = 0; i < 4; i++) {
+      const boneName = `${digit.name}${i + 1}${side}`;
+      const local = i === 0 ? joint.clone() : digit.segments[i - 1].clone();
+      const b = addBone(boneName, parentBone, local.x, local.y, local.z);
+      capsuleSegment(b, digit.segments[i], digit.segments[i].length(), digit.radii[i], M.woodLight);
+      parentBone = b;
+    }
+  }
+}
+
+// 腿与脚
+for (const side of ['L', 'R']) {
+  const s = side === 'L' ? 1 : -1;
+  const thigh = addBone(`thigh${side}`, hips, 0.09 * s, -0.04, 0);
+  const shin = addBone(`shin${side}`, thigh, 0, -0.40, 0);
+  const foot = addBone(`foot${side}`, shin, 0, -0.38, 0);
+
+  sphere(thigh, 0.055, 0, 0, 0, M.woodDark);
+  cylY(thigh, 0.052, 0.046, 0.40, 0, -0.20, 0, M.woodLight, 16);
+  sphere(thigh, 0.050, 0, -0.40, 0, M.woodDark);
+
+  cylY(shin, 0.046, 0.038, 0.38, 0, -0.19, 0, M.woodLight, 16);
+  sphere(shin, 0.040, 0, -0.38, 0, M.woodDark);
+
+  // 脚：圆角块；鞋头盖比脚宽 8mm、前伸 30mm、上下各内缩 3mm，全程无共面
+  rbox(foot, 0.10, 0.07, 0.19, 0, -0.005, 0.045, M.woodDark, 0.020);
+  rbox(foot, 0.108, 0.064, 0.075, 0, -0.005, 0.132, M.woodLight, 0.022);
+}
+
+// 头
+rbox(head, 0.27, 0.26, 0.25, 0, 0.13, 0, M.woodLight, 0.046);
+// 发帽上移：顶面 0.2735，高于头顶 0.260；前面 z=0.120 藏在脸后
+rbox(head, 0.29, 0.075, 0.27, 0, 0.236, -0.015, M.woodDark, 0.030);
+
+for (const s of [-1, 1]) {
+  cylZ(head, 0.030, 0.030, 0.012, 0.060 * s, 0.145, 0.126, M.eye, 24);
+  sphere(head, 0.007, 0.050 * s, 0.155, 0.134, M.highlight);
+  rbox(head, 0.055, 0.012, 0.014, 0.060 * s, 0.183, 0.130, M.woodDark, 0.005, 0, 0, 0.08 * s);
+  cylZ(head, 0.026, 0.026, 0.006, 0.090 * s, 0.100, 0.127, M.cheek, 24);
+  cylXAxis(head, 0.030, 0.024, 0.137 * s, 0.120, 0, M.woodDark, 24);
+}
+
+cylZ(head, 0.012, 0.022, 0.055, 0, 0.115, 0.150, M.woodDark, 20);
+rbox(head, 0.050, 0.008, 0.010, 0, 0.060, 0.127, M.eye, 0.004);
+
+// 挂环：独立骨骼，便于后续弹簧/提线
+const ringBone = addBone('ringBone', head, 0, 0.278, 0);
+torusY(ringBone, 0.022, 0.005, 0, 0, 0, M.brass, 10, 32);
+
+// ─────────────────────────────────────────────────────────────
+// 4. 围巾：环 + 折结 + 两条参数化布带（各 3 骨蒙皮）
+// ─────────────────────────────────────────────────────────────
+const SCARF_ROOT_WORLD_Y = 1.285;
+const scarfRoot = addBone('scarfRoot', spine3, 0, 0.105, 0);
+torusY(scarfRoot, 0.062, 0.018, 0, 0, 0, M.scarf, 14, 56);
+
+// 折结：竖直折带 + 横向压带，均为布面；不是红色圆球
+rbox(scarfRoot, 0.052, 0.042, 0.024, 0, -0.006, 0.076, M.scarf, 0.010, -0.10, 0, 0.08);
+rbox(scarfRoot, 0.066, 0.020, 0.028, 0, 0.004, 0.082, M.scarfDark, 0.008, 0.05, 0, 0.16);
+
+const SCARF_TAILS = [
+  {
+    side: 'L',
+    points: [
+      new THREE.Vector3( 0.014, 1.284, 0.084),
+      new THREE.Vector3( 0.038, 1.240, 0.112),
+      new THREE.Vector3( 0.056, 1.182, 0.120),
+      new THREE.Vector3( 0.066, 1.120, 0.110),
+    ],
+    widthStart: 0.050,
+    widthEnd: 0.072,
+    twist: 0.14,
+    phase: 0.0,
+  },
+  {
+    side: 'R',
+    points: [
+      new THREE.Vector3(-0.014, 1.284, 0.084),
+      new THREE.Vector3(-0.042, 1.244, 0.112),
+      new THREE.Vector3(-0.064, 1.190, 0.118),
+      new THREE.Vector3(-0.078, 1.132, 0.106),
+    ],
+    widthStart: 0.050,
+    widthEnd: 0.070,
+    twist: -0.12,
+    phase: 0.55,
+  },
+];
+
+const tailBoneData = [];
+for (const def of SCARF_TAILS) {
+  const curve = new THREE.CatmullRomCurve3(def.points, false, 'catmullrom', 0.5);
+  const p0 = curve.getPointAt(0);
+  const p1 = curve.getPointAt(1 / 3);
+  const p2 = curve.getPointAt(2 / 3);
+  const p3 = curve.getPointAt(1);
+  const d1 = p1.clone().sub(p0).normalize();
+  const d2 = p2.clone().sub(p1).normalize();
+  const d3 = p3.clone().sub(p2).normalize();
+  const l1 = p0.distanceTo(p1);
+  const l2 = p1.distanceTo(p2);
+
+  const q1 = new THREE.Quaternion().setFromUnitVectors(UP, d1);
+  const q2 = new THREE.Quaternion().setFromUnitVectors(UP, d2.clone().applyQuaternion(q1.clone().invert()));
+  const q12 = q1.clone().multiply(q2);
+  const q3 = new THREE.Quaternion().setFromUnitVectors(UP, d3.clone().applyQuaternion(q12.clone().invert()));
+
+  const b1 = addBone(`scarfTail${def.side}1`, scarfRoot, p0.x, p0.y - SCARF_ROOT_WORLD_Y, p0.z, q1);
+  const b2 = addBone(`scarfTail${def.side}2`, b1, 0, l1, 0, q2);
+  const b3 = addBone(`scarfTail${def.side}3`, b2, 0, l2, 0, q3);
+
+  tailBoneData.push({ def, curve, b1, b2, b3 });
+}
+
+// 布带几何：沿曲线采样，宽度方向贴着胸面，带厚度、端盖和蒙皮权重
+function makeRibbonGeometry(curve, options) {
+  const {
+    lengthSegments = 28,
+    widthSegments = 3,
+    widthStart = 0.050,
+    widthEnd = 0.072,
+    thickness = 0.005,
+    twist = 0.12,
+  } = options;
+  const N = lengthSegments;
+  const M = widthSegments;
+  const rows = N + 1;
+  const cols = M + 1;
+  const sideAxis = AXIS_X;
+  const rowCenters = [];
+  const rowSides = [];
+  const rowNormals = [];
+
+  for (let i = 0; i <= N; i++) {
+    const u = i / N;
+    const center = curve.getPointAt(u);
+    const tangent = curve.getTangentAt(u).normalize();
+    let side = sideAxis.clone().sub(tangent.clone().multiplyScalar(sideAxis.dot(tangent))).normalize();
+    let normal = tangent.clone().cross(side).normalize();
+    const tw = twist * smoothstep(u);
+    const c = Math.cos(tw);
+    const s = Math.sin(tw);
+    side = side.multiplyScalar(c).add(normal.clone().multiplyScalar(s)).normalize();
+    normal = tangent.clone().cross(side).normalize();
+    rowCenters.push(center);
+    rowSides.push(side);
+    rowNormals.push(normal);
+  }
+
+  const positions = [];
+  const skinIndices = [];
+  const skinWeights = [];
+
+  for (let layer = 0; layer < 2; layer++) {
+    const sign = layer === 0 ? 1 : -1;
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      const width = THREE.MathUtils.lerp(widthStart, widthEnd, smoothstep(u));
+      const s = THREE.MathUtils.clamp(u * 3 - 0.5, 0, 2);
+      let i0 = Math.floor(s);
+      const f = s - i0;
+      if (i0 >= 2) { i0 = 2; }
+      const i1 = Math.min(i0 + 1, 2);
+      const w0 = i0 === 2 ? 1 : 1 - f;
+      const w1 = i0 === 2 ? 0 : f;
+      for (let j = 0; j <= M; j++) {
+        const v = j / M - 0.5;
+        const pos = rowCenters[i].clone()
+          .addScaledVector(rowSides[i], width * v)
+          .addScaledVector(rowNormals[i], sign * thickness * 0.5);
+        positions.push(pos.x, pos.y, pos.z);
+        skinIndices.push(i0, i1, 0, 0);
+        skinWeights.push(w0, w1, 0, 0);
+      }
+    }
+  }
+
+  const front = (i, j) => i * cols + j;
+  const back = (i, j) => rows * cols + i * cols + j;
+  const indices = [];
+
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < M; j++) {
+      const a = front(i, j);
+      const b = front(i + 1, j);
+      const c = front(i + 1, j + 1);
+      const d = front(i, j + 1);
+      indices.push(a, b, c, a, c, d);
+
+      const a2 = back(i, j);
+      const b2 = back(i + 1, j);
+      const c2 = back(i + 1, j + 1);
+      const d2 = back(i, j + 1);
+      indices.push(a2, c2, b2, a2, d2, c2);
+    }
+  }
+
+  for (let i = 0; i < N; i++) {
+    const a = front(i, 0);
+    const b = back(i, 0);
+    const c = back(i + 1, 0);
+    const d = front(i + 1, 0);
+    indices.push(a, b, c, a, c, d);
+
+    const e = front(i, M);
+    const f2 = front(i + 1, M);
+    const g = back(i + 1, M);
+    const h = back(i, M);
+    indices.push(e, f2, g, e, g, h);
+  }
+
+  for (let j = 0; j < M; j++) {
+    const a = front(0, j);
+    const b = front(0, j + 1);
+    const c = back(0, j + 1);
+    const d = back(0, j);
+    indices.push(a, b, c, a, c, d);
+
+    const e = back(N, j);
+    const f2 = back(N, j + 1);
+    const g = front(N, j + 1);
+    const h = front(N, j);
+    indices.push(e, f2, g, e, g, h);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+// 骨骼世界矩阵就绪后再绑蒙皮
+const tailMeshes = [];
+const scarfChains = [];
+root.updateMatrixWorld(true);
+
+for (const data of tailBoneData) {
+  const geometry = makeRibbonGeometry(data.curve, {
+    widthStart: data.def.widthStart,
+    widthEnd: data.def.widthEnd,
+    twist: data.def.twist,
+  });
+  const mesh = new THREE.SkinnedMesh(geometry, M.scarfCloth);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  const skeleton = new THREE.Skeleton([data.b1, data.b2, data.b3]);
+  mesh.updateMatrixWorld(true);
+  mesh.bind(skeleton);
+  tailMeshes.push(mesh);
+
+  scarfChains.push({
+    side: data.def.side,
+    phase: data.def.phase,
+    springs: [
+      {
+        bone: data.b2,
+        restQuat: data.b2.quaternion.clone(),
+        restDirLocal: UP.clone().applyQuaternion(data.b2.quaternion),
+        gravity: 0.06,
+        windScale: 0.55,
+        stiffness: 80,
+        damping: 7.0,
+        vel: new THREE.Vector3(),
+      },
+      {
+        bone: data.b3,
+        restQuat: data.b3.quaternion.clone(),
+        restDirLocal: UP.clone().applyQuaternion(data.b3.quaternion),
+        gravity: 0.10,
+        windScale: 0.85,
+        stiffness: 80,
+        damping: 7.0,
+        vel: new THREE.Vector3(),
+      },
+    ],
+  });
+}
+
+const ringSpring = {
+  bone: ringBone,
+  restQuat: new THREE.Quaternion(),
+  stiffness: 55,
+  damping: 6.0,
+  vel: new THREE.Vector3(),
+};
+
+// ─────────────────────────────────────────────────────────────
+// 5. 场景
+// ─────────────────────────────────────────────────────────────
+function makeBackdropTexture() {
+  const c = document.createElement('canvas');
+  c.width = 2;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0, '#2C3644');
+  g.addColorStop(0.55, '#1E242D');
+  g.addColorStop(1, '#141920');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 2, 512);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const scene = new THREE.Scene();
+scene.background = makeBackdropTexture();
+scene.fog = new THREE.Fog('#1E242D', 7, 15);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 80);
+const HOME = { pos: new THREE.Vector3(1.82, 1.55, 3.15), target: new THREE.Vector3(-0.18, 0.92, 0) };
+camera.position.copy(HOME.pos);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.35;
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(HOME.target);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 1.2;
+controls.maxDistance = 7;
+controls.maxPolarAngle = Math.PI / 2 - 0.02;
+controls.autoRotate = false;
+controls.autoRotateSpeed = 0.6;
+
+// 灯光
+const hemi = new THREE.HemisphereLight('#BFD4FF', '#3A2A1E', 0.55);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight('#FFE0B5', 2.3);
+key.position.set(3.2, 5.6, 4.2);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -1.8;
+key.shadow.camera.right = 1.8;
+key.shadow.camera.top = 2.2;
+key.shadow.camera.bottom = -1.2;
+key.shadow.camera.near = 0.5;
+key.shadow.camera.far = 16;
+key.shadow.bias = -0.0005;
+key.shadow.normalBias = 0.02;
+scene.add(key);
+
+const fill = new THREE.DirectionalLight('#9FBCE0', 0.7);
+fill.position.set(-4, 2.6, 1.6);
+scene.add(fill);
+
+const rim = new THREE.DirectionalLight('#FFC98A', 1.15);
+rim.position.set(-1.5, 3.2, -4.2);
+scene.add(rim);
+
+// 舞台
+const stage = new THREE.Mesh(
+  new THREE.CylinderGeometry(2.4, 2.4, 0.06, 72),
+  new THREE.MeshStandardMaterial({ color: PALETTE.stage, roughness: 0.95, metalness: 0 })
+);
+stage.position.y = -0.03;
+stage.receiveShadow = true;
+scene.add(stage);
+
+const stageRim = new THREE.Mesh(
+  new THREE.TorusGeometry(2.4, 0.008, 8, 120),
+  new THREE.MeshStandardMaterial({ color: '#6C7685', roughness: 0.5, metalness: 0.4 })
+);
+stageRim.rotation.x = Math.PI / 2;
+stageRim.position.y = 0.001;
+scene.add(stageRim);
+
+// 柔和接触阴影
+function makeBlobTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(128, 128, 8, 128, 128, 126);
+  g.addColorStop(0, 'rgba(0,0,0,0.50)');
+  g.addColorStop(0.52, 'rgba(0,0,0,0.20)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const blob = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.45, 1.45),
+  new THREE.MeshBasicMaterial({ map: makeBlobTexture(), transparent: true, depthWrite: false })
+);
+blob.rotation.x = -Math.PI / 2;
+blob.position.y = 0.002;
+scene.add(blob);
+
+scene.add(root);
+for (const mesh of tailMeshes) scene.add(mesh);
+
+// 骨骼辅助
+const skeletonHelper = new THREE.SkeletonHelper(root);
+skeletonHelper.visible = false;
+skeletonHelper.material.depthTest = false;
+skeletonHelper.material.transparent = true;
+skeletonHelper.material.opacity = 0.9;
+skeletonHelper.renderOrder = 20;
+scene.add(skeletonHelper);
+
+// ─────────────────────────────────────────────────────────────
+// 6. 姿态、弹簧与交互
+// ─────────────────────────────────────────────────────────────
+const allBones = Object.values(bones);
+const restQuats = new Map();
+for (const b of allBones) restQuats.set(b.name, b.quaternion.clone());
+
+function setTPose() {
+  for (const b of allBones) b.quaternion.copy(restQuats.get(b.name));
+  resetSpringVelocities();
+}
+
+function setBendPose() {
+  setTPose();
+  const q = new THREE.Quaternion();
+  bones.forearmL.quaternion.copy(restQuats.get('forearmL')).multiply(q.setFromAxisAngle(AXIS_Z, -Math.PI / 2));
+  bones.forearmR.quaternion.copy(restQuats.get('forearmR')).multiply(q.setFromAxisAngle(AXIS_Z,  Math.PI / 2));
+  bones.thighL.quaternion.copy(restQuats.get('thighL')).multiply(q.setFromAxisAngle(AXIS_X, -0.35));
+  bones.shinL.quaternion.copy(restQuats.get('shinL')).multiply(q.setFromAxisAngle(AXIS_X, Math.PI / 2));
+  bones.thighR.quaternion.copy(restQuats.get('thighR')).multiply(q.setFromAxisAngle(AXIS_X, 0.10));
+  bones.head.quaternion.copy(restQuats.get('head')).multiply(q.setFromAxisAngle(AXIS_Z, 0.10));
+
+  // 手指弯曲：左手绕 Z 负向，右手绕 Z 正向，指尖朝掌心（-Y）
+  const curl = [0.35, 0.55, 0.45, 0.28];
+  for (const name of ['index', 'middle', 'ring']) {
+    for (const side of ['L', 'R']) {
+      const s = side === 'L' ? -1 : 1;
+      for (let i = 1; i <= 4; i++) {
+        const b = bones[`${name}${i}${side}`];
+        b.quaternion.copy(restQuats.get(b.name)).multiply(q.setFromAxisAngle(AXIS_Z, s * curl[i - 1]));
+      }
+    }
+  }
+  for (const side of ['L', 'R']) {
+    for (let i = 1; i <= 4; i++) {
+      const b = bones[`thumb${i}${side}`];
+      b.quaternion.copy(restQuats.get(b.name)).multiply(q.setFromAxisAngle(AXIS_X, 0.16));
+    }
+  }
+}
+
+let bending = false;
+let springEnabled = false;
+const clock = new THREE.Clock();
+const btnPose = document.getElementById('btnPose');
+const btnBend = document.getElementById('btnBend');
+const btnBones = document.getElementById('btnBones');
+const btnSpring = document.getElementById('btnSpring');
+const btnRotate = document.getElementById('btnRotate');
+const btnView = document.getElementById('btnView');
+
+function refreshPoseButtons() {
+  btnPose.classList.toggle('on', !bending);
+  btnBend.classList.toggle('on', bending);
+}
+
+function resetSpringVelocities() {
+  for (const chain of scarfChains) {
+    for (const s of chain.springs) s.vel.set(0, 0, 0);
+  }
+  ringSpring.vel.set(0, 0, 0);
+}
+
+function resetSprings() {
+  for (const chain of scarfChains) {
+    for (const s of chain.springs) {
+      s.bone.quaternion.copy(s.restQuat);
+      s.vel.set(0, 0, 0);
+    }
+  }
+  ringSpring.bone.quaternion.copy(ringSpring.restQuat);
+  ringSpring.vel.set(0, 0, 0);
+}
+
+// 角速度弹簧：目标四元数在当前骨骼局部空间
+const _qParent = new THREE.Quaternion();
+const _qInvParent = new THREE.Quaternion();
+const _qTarget = new THREE.Quaternion();
+const _qErr = new THREE.Quaternion();
+const _qCurrent = new THREE.Quaternion();
+const _qStep = new THREE.Quaternion();
+const _axis = new THREE.Vector3();
+const _vRest = new THREE.Vector3();
+const _vTarget = new THREE.Vector3();
+const _vLocal = new THREE.Vector3();
+const _wind = new THREE.Vector3();
+const _euler = new THREE.Euler();
+
+function applyAngularSpring(data, targetQuat, dt) {
+  _qCurrent.copy(data.bone.quaternion);
+  _qErr.copy(targetQuat).multiply(_qCurrent.clone().invert());
+  if (_qErr.w < 0) {
+    _qErr.x = -_qErr.x;
+    _qErr.y = -_qErr.y;
+    _qErr.z = -_qErr.z;
+    _qErr.w = -_qErr.w;
+  }
+  const sinHalf = Math.hypot(_qErr.x, _qErr.y, _qErr.z);
+  const angle = 2 * Math.atan2(sinHalf, _qErr.w);
+  if (sinHalf > 1e-6) {
+    _axis.set(_qErr.x, _qErr.y, _qErr.z).divideScalar(sinHalf);
+  } else {
+    _axis.set(0, 0, 0);
+  }
+  data.vel.addScaledVector(_axis, angle * data.stiffness * dt);
+  data.vel.multiplyScalar(Math.exp(-data.damping * dt));
+  if (data.vel.length() > 20) data.vel.setLength(20);
+  const omega = data.vel.length();
+  if (omega > 1e-5) {
+    _qStep.setFromAxisAngle(_axis.copy(data.vel).normalize(), Math.min(omega * dt, 0.25));
+    data.bone.quaternion.premultiply(_qStep).normalize();
+  }
+}
+
+function updateSprings(dt, time) {
+  if (!springEnabled) return;
+
+  _wind.set(
+    Math.sin(time * 1.10) * 0.22 + 0.05,
+    Math.sin(time * 0.70) * 0.03,
+    0
+  );
+
+  root.updateMatrixWorld(true);
+  for (const chain of scarfChains) {
+    const t = time + chain.phase;
+    const phaseWind = _wind.clone();
+    phaseWind.x = Math.sin(t * 1.10) * 0.22 + 0.05;
+    for (let k = 0; k < chain.springs.length; k++) {
+      const s = chain.springs[k];
+      s.bone.parent.getWorldQuaternion(_qParent);
+      _vRest.copy(s.restDirLocal).applyQuaternion(_qParent).normalize();
+      _vTarget.copy(_vRest)
+        .addScaledVector(DOWN, s.gravity)
+        .addScaledVector(phaseWind, s.windScale)
+        .addScaledVector(FORWARD, 0.035 + 0.015 * k)
+        .normalize();
+      _qInvParent.copy(_qParent).invert();
+      _vLocal.copy(_vTarget).applyQuaternion(_qInvParent).normalize();
+      _qTarget.setFromUnitVectors(UP, _vLocal);
+      applyAngularSpring(s, _qTarget, dt);
+      if (k === 0) s.bone.updateMatrixWorld(true);
+    }
+  }
+
+  _euler.set(
+    Math.sin(time * 0.80) * 0.075,
+    0,
+    Math.cos(time * 0.65) * 0.055
+  );
+  _qTarget.setFromEuler(_euler);
+  applyAngularSpring(ringSpring, _qTarget, dt);
+  root.updateMatrixWorld(true);
+}
+
+btnPose.addEventListener('click', () => {
+  bending = false;
+  springEnabled = false;
+  btnSpring.classList.remove('on');
+  setTPose();
+  refreshPoseButtons();
+});
+
+btnBend.addEventListener('click', () => {
+  bending = true;
+  setBendPose();
+  refreshPoseButtons();
+});
+
+btnBones.addEventListener('click', () => {
+  skeletonHelper.visible = !skeletonHelper.visible;
+  btnBones.classList.toggle('on', skeletonHelper.visible);
+});
+
+btnSpring.addEventListener('click', () => {
+  springEnabled = !springEnabled;
+  btnSpring.classList.toggle('on', springEnabled);
+  if (!springEnabled) resetSprings();
+});
+
+btnRotate.addEventListener('click', () => {
+  controls.autoRotate = !controls.autoRotate;
+  btnRotate.classList.toggle('on', controls.autoRotate);
+});
+
+btnView.addEventListener('click', () => {
+  camera.position.copy(HOME.pos);
+  controls.target.copy(HOME.target);
+  controls.update();
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ─────────────────────────────────────────────────────────────
+// 7. 统计与渲染
+// ─────────────────────────────────────────────────────────────
+const REQUIRED_BONES = new Set([
+  'hips', 'spine1', 'spine2', 'spine3', 'neck', 'head',
+  'clavicleL', 'clavicleR',
+  'upper_armL', 'upper_armR', 'forearmL', 'forearmR', 'handL', 'handR',
+  'thighL', 'thighR', 'shinL', 'shinR',
+]);
+
+const puppetMeshes = [];
+root.traverse((o) => {
+  if (o.isMesh) puppetMeshes.push(o);
+});
+for (const mesh of tailMeshes) puppetMeshes.push(mesh);
+
+let triangles = 0;
+for (const mesh of puppetMeshes) {
+  const g = mesh.geometry;
+  triangles += (g.index ? g.index.count : g.attributes.position.count) / 3;
+}
+
+const requiredCount = REQUIRED_BONES.size;
+const optionalCount = allBones.length - requiredCount;
+document.getElementById('boneCount').textContent = `${allBones.length} / ${requiredCount}`;
+document.getElementById('optionalCount').textContent = `${optionalCount}`;
+document.getElementById('triCount').textContent = Math.round(triangles).toLocaleString('en-US');
+
+let statsShown = false;
+
+function animate() {
+  const dt = Math.min(clock.getDelta(), 0.033);
+  const time = clock.elapsedTime;
+  controls.update();
+  if (springEnabled) updateSprings(dt, time);
+  renderer.render(scene, camera);
+  if (!statsShown) {
+    statsShown = true;
+    document.getElementById('callCount').textContent = `${renderer.info.render.calls}`;
+  }
+  requestAnimationFrame(animate);
+}
+
+window.__DBG = {
+  scene, camera, controls, renderer, root, bones, tailMeshes,
+  scarfChains, ringSpring, restQuats,
+  setTPose, setBendPose,
+  setSpring(on) {
+    springEnabled = on;
+    btnSpring.classList.toggle('on', on);
+    if (!on) resetSprings();
+  },
+  stepSprings(dt, time) {
+    const prev = springEnabled;
+    springEnabled = true;
+    updateSprings(dt, time);
+    springEnabled = prev;
+  },
+  setCamera(pos, target) {
+    camera.position.set(pos[0], pos[1], pos[2]);
+    controls.target.set(target[0], target[1], target[2]);
+    controls.update();
+  },
+};
+
+// 仅用于静态截图的预设：?shot=... &hud=0
+const SHOT_PARAMS = new URLSearchParams(location.search);
+const SHOT = SHOT_PARAMS.get('shot');
+if (SHOT) {
+  // 静态截图不等待 CSS 淡出，避免 headless 的虚拟时间停在半透明
+  document.getElementById('loading').style.display = 'none';
+}
+if (SHOT_PARAMS.get('hud') === '0') {
+  document.querySelector('.hud').style.display = 'none';
+}
+if (SHOT) {
+  const click = (id) => document.getElementById(id).click();
+  const cam = (pos, target) => {
+    controls.minDistance = 0.2;
+    window.__DBG.setCamera(pos, target);
+  };
+  const FRONT = [[1.82, 1.55, 3.15], [0, 0.92, 0]];
+  const SIDE = [[2.90, 1.42, 0.62], [0, 0.94, 0]];
+  if (SHOT === 'tpose') {
+    cam(...FRONT);
+  } else if (SHOT === 'side') {
+    cam(...SIDE);
+  } else if (SHOT === 'bend') {
+    cam(...FRONT);
+    click('btnBend');
+  } else if (SHOT === 'bones') {
+    cam(...FRONT);
+    click('btnBend');
+    click('btnBones');
+  } else if (SHOT === 'hand') {
+    cam([1.02, 1.06, 0.52], [0.50, 0.96, 0.0]);
+    click('btnBend');
+    click('btnBones');
+  } else if (SHOT === 'scarf') {
+    cam([0.42, 1.30, 0.62], [0.0, 1.17, 0.07]);
+    click('btnSpring');
+    click('btnBones');
+  } else if (SHOT === 'foot') {
+    cam([0.46, 0.24, 0.58], [0.09, 0.06, 0.06]);
+  } else if (SHOT === 'head') {
+    cam([0.42, 1.72, 0.62], [0.0, 1.55, 0.0]);
+  }
+}
+
+window.__MARIONETTE_READY = true;
+document.getElementById('loading').classList.add('gone');
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>

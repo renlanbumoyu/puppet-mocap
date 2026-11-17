@@ -1,0 +1,610 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  INPUT_MODE_LABELS,
+  parseInputMode,
+  type InputMode,
+} from './debug/InputMode';
+import { ManualInput } from './debug/ManualInput';
+import { ManualPoseInput } from './debug/ManualPoseInput';
+import { TuningPanel } from './debug/TuningPanel';
+import {
+  GestureRecognizer,
+  type GestureResult,
+} from './gesture/GestureRecognizer';
+import type {
+  DeepPartial,
+  GestureTuning,
+} from './gesture/GestureTuning';
+import {
+  createGestureIntent,
+  type GestureKind,
+} from './gesture/GestureTypes';
+import type { SyntheticPoseName } from './gesture/syntheticPose';
+import { MocapSource } from './input/MocapSource';
+import type { LocomotionTuning } from './locomotion/LocomotionTuning';
+import type { MocapFrame } from './motion/types';
+import { Locomotion } from './locomotion/Locomotion';
+import { MotionDriver } from './motion/MotionDriver';
+import { createMarionette } from './puppet/createMarionette';
+import { MarionetteSprings } from './puppet/MarionetteSprings';
+import { validateRig } from './puppet/validateRig';
+
+type StatusState = 'ok' | 'warn' | 'err';
+
+function mustElement<T extends HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
+  if (!element) throw new Error(`缺少 DOM 元素 #${id}`);
+  return element as T;
+}
+
+const appEl = mustElement<HTMLDivElement>('app');
+const videoEl = mustElement<HTMLVideoElement>('camera');
+const statusEl = mustElement<HTMLDivElement>('status');
+const statsEl = mustElement<HTMLDivElement>('stats');
+const bootEl = mustElement<HTMLDivElement>('boot');
+const overlayEl = mustElement<HTMLDivElement>('overlay');
+const tuningEl = mustElement<HTMLDivElement>('tuning');
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: 'high-performance',
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+appEl.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const bgCanvas = document.createElement('canvas');
+bgCanvas.width = 16;
+bgCanvas.height = 256;
+const bgContext = bgCanvas.getContext('2d');
+if (bgContext) {
+  const gradient = bgContext.createLinearGradient(0, 0, 0, 256);
+  gradient.addColorStop(0, '#2c231c');
+  gradient.addColorStop(0.52, '#19130f');
+  gradient.addColorStop(1, '#0a0705');
+  bgContext.fillStyle = gradient;
+  bgContext.fillRect(0, 0, 16, 256);
+  const bgTexture = new THREE.CanvasTexture(bgCanvas);
+  bgTexture.colorSpace = THREE.SRGBColorSpace;
+  scene.background = bgTexture;
+}
+scene.fog = new THREE.Fog(0x17120e, 4.6, 9.5);
+
+const camera = new THREE.PerspectiveCamera(
+  38,
+  window.innerWidth / window.innerHeight,
+  0.05,
+  40,
+);
+camera.position.set(2.05, 1.5, 3.15);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.84, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.065;
+controls.minDistance = 1.7;
+controls.maxDistance = 7;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.update();
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.32;
+pmrem.dispose();
+
+const hemi = new THREE.HemisphereLight(0xffe2c0, 0x2c1e16, 0.5);
+scene.add(hemi);
+
+const keyLight = new THREE.DirectionalLight(0xffd9a8, 2.2);
+keyLight.position.set(2.6, 3.6, 2.6);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.near = 0.5;
+keyLight.shadow.camera.far = 9;
+keyLight.shadow.camera.left = -2.4;
+keyLight.shadow.camera.right = 2.4;
+keyLight.shadow.camera.top = 2.8;
+keyLight.shadow.camera.bottom = -1.2;
+keyLight.shadow.bias = -0.0006;
+keyLight.shadow.normalBias = 0.02;
+scene.add(keyLight);
+
+const fillLight = new THREE.DirectionalLight(0x9fb6d0, 0.8);
+fillLight.position.set(-3, 1.7, -1.5);
+scene.add(fillLight);
+
+const rimLight = new THREE.DirectionalLight(0xffb070, 0.55);
+rimLight.position.set(-1.4, 2.4, -3);
+scene.add(rimLight);
+
+const stage = new THREE.Mesh(
+  new THREE.CylinderGeometry(1.4, 1.48, 0.09, 64),
+  new THREE.MeshStandardMaterial({
+    color: 0x3a2a1e,
+    roughness: 0.82,
+    metalness: 0.05,
+  }),
+);
+stage.position.y = -0.045;
+stage.receiveShadow = true;
+scene.add(stage);
+
+const stageRing = new THREE.Mesh(
+  new THREE.TorusGeometry(1.405, 0.006, 8, 64),
+  new THREE.MeshStandardMaterial({
+    color: 0xb08d57,
+    roughness: 0.38,
+    metalness: 0.85,
+  }),
+);
+stageRing.rotation.x = Math.PI / 2;
+stageRing.position.y = 0.002;
+scene.add(stageRing);
+
+const shadowCanvas = document.createElement('canvas');
+shadowCanvas.width = 256;
+shadowCanvas.height = 256;
+const shadowContext = shadowCanvas.getContext('2d');
+if (shadowContext) {
+  const shadowGradient = shadowContext.createRadialGradient(128, 128, 8, 128, 128, 128);
+  shadowGradient.addColorStop(0, 'rgba(0,0,0,0.52)');
+  shadowGradient.addColorStop(0.55, 'rgba(0,0,0,0.24)');
+  shadowGradient.addColorStop(1, 'rgba(0,0,0,0)');
+  shadowContext.fillStyle = shadowGradient;
+  shadowContext.fillRect(0, 0, 256, 256);
+}
+const shadowTexture = new THREE.CanvasTexture(shadowCanvas);
+const contactShadowMaterial = new THREE.MeshBasicMaterial({
+  map: shadowTexture,
+  transparent: true,
+  depthWrite: false,
+  opacity: 0.85,
+});
+const contactShadow = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.5, 1.5),
+  contactShadowMaterial,
+);
+contactShadow.rotation.x = -Math.PI / 2;
+contactShadow.position.y = 0.0015;
+contactShadow.renderOrder = 1;
+scene.add(contactShadow);
+
+const puppet = createMarionette();
+const validation = validateRig(puppet);
+scene.add(puppet.root);
+for (const mesh of puppet.skinnedMeshes) scene.add(mesh);
+
+if (validation.errors.length) {
+  console.error('Rig 自检失败', validation.errors);
+}
+if (validation.warnings.length) {
+  console.info('Rig 自检提示', validation.warnings);
+}
+
+const springs = new MarionetteSprings(puppet);
+springs.setEnabled(true);
+
+const params = new URLSearchParams(window.location.search);
+const recognizer = new GestureRecognizer();
+const locomotion = new Locomotion(puppet.root);
+const manualInput = new ManualInput();
+const manualPose = new ManualPoseInput();
+manualPose.refresh(recognizer.settings);
+const noIntent = createGestureIntent('none');
+const emptyFrame: MocapFrame = { pose: null, leftHand: null, rightHand: null };
+
+let mode = parseInputMode(params.get('input'));
+let lastGesture: GestureResult | null = null;
+let tuningPanel: TuningPanel | null = null;
+
+const MANUAL_POSE_KEYS: Record<string, SyntheticPoseName> = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  '1': 'neutral',
+  '2': 'left',
+  '3': 'right',
+  '4': 'up',
+  '5': 'down',
+};
+
+let handsOn = false;
+let legsOn = false;
+let paused = false;
+let driver = new MotionDriver(puppet.root, { hands: handsOn, legs: legsOn });
+
+const bonesHelper = new THREE.SkeletonHelper(puppet.root);
+bonesHelper.visible = false;
+bonesHelper.renderOrder = 10;
+const bonesMaterial = bonesHelper.material as THREE.LineBasicMaterial;
+bonesMaterial.depthTest = false;
+bonesMaterial.transparent = true;
+bonesMaterial.opacity = 0.9;
+bonesMaterial.color.set(0x7fe0d0);
+scene.add(bonesHelper);
+
+let connection: { text: string; state: StatusState } = {
+  text: '正在启动…',
+  state: 'warn',
+};
+let flashTimer: number | undefined;
+
+function applyStatus(text: string, state: StatusState): void {
+  statusEl.textContent = text;
+  statusEl.className = `status ${state}`;
+}
+
+function applyConnectionStatus(): void {
+  applyStatus(connection.text, connection.state);
+}
+
+function flashStatus(text: string, state: StatusState, duration = 1400): void {
+  if (flashTimer !== undefined) window.clearTimeout(flashTimer);
+  applyStatus(text, state);
+  flashTimer = window.setTimeout(() => {
+    flashTimer = undefined;
+    if (!paused) applyConnectionStatus();
+  }, duration);
+}
+
+function restoreRestPose(): void {
+  for (const [name, bone] of puppet.bones) {
+    const rest = puppet.restQuaternions.get(name);
+    if (rest) bone.quaternion.copy(rest);
+  }
+  puppet.root.updateMatrixWorld(true);
+}
+
+function resetPose(): void {
+  manualInput.clear();
+  manualPose.clear(recognizer.settings);
+  tuningPanel?.setPose('neutral');
+  recognizer.reset();
+  lastGesture = null;
+  locomotion.reset();
+  driver.reset();
+  restoreRestPose();
+  springs.reset();
+  flashStatus('已重置 · T-pose', 'ok');
+  updateHud();
+}
+
+function rebuildDriver(): void {
+  driver.reset();
+  restoreRestPose();
+  springs.reset();
+  driver = new MotionDriver(puppet.root, { hands: handsOn, legs: legsOn });
+  updateHud();
+}
+
+const source = new MocapSource({
+  video: videoEl,
+  hands: true,
+  complexity: 'lite',
+  onReady: () => {
+    if (mode !== 'camera') return;
+    connection = { text: '摄像头已连接 · 木偶跟随中', state: 'ok' };
+    overlayEl.classList.add('hidden');
+    if (!paused) applyConnectionStatus();
+  },
+  onProgress: (loaded, total) => {
+    if (total > 0) {
+      const pct = Math.min(100, Math.round((loaded / total) * 100));
+      bootEl.textContent = `加载模型 ${pct}% · 等待摄像头`;
+    }
+  },
+  onError: (message) => {
+    if (mode !== 'camera') return;
+    connection = { text: `${message} · 保持 T-pose`, state: 'err' };
+    overlayEl.classList.add('hidden');
+    if (!paused) applyConnectionStatus();
+    console.warn(message);
+  },
+});
+
+function applyMode(next: InputMode): void {
+  mode = next;
+  manualInput.setEnabled(mode === 'manual-intent');
+  if (mode !== 'manual-intent') manualInput.clear();
+  recognizer.reset();
+  lastGesture = null;
+  tuningPanel?.setMode(mode);
+  tuningPanel?.setPose(manualPose.poseName);
+
+  if (mode === 'camera') {
+    if (source.isReady) {
+      connection = { text: '摄像头已连接 · 木偶跟随中', state: 'ok' };
+      overlayEl.classList.add('hidden');
+    } else {
+      connection = { text: '正在启动…', state: 'warn' };
+      overlayEl.classList.remove('hidden');
+      source.start();
+    }
+  } else if (mode === 'manual-intent') {
+    connection = { text: '手动意图测试 · 方向键控制', state: 'ok' };
+    overlayEl.classList.add('hidden');
+  } else {
+    connection = { text: '手动姿态测试 · 面板/方向键选择姿态', state: 'ok' };
+    overlayEl.classList.add('hidden');
+  }
+
+  if (!paused) applyConnectionStatus();
+  updateHud();
+}
+
+function selectManualPose(name: SyntheticPoseName): void {
+  if (mode !== 'manual-pose') applyMode('manual-pose');
+  manualPose.setPose(name, recognizer.settings);
+  tuningPanel?.setPose(name);
+  updateHud();
+}
+
+function cycleMode(): void {
+  const order: InputMode[] = ['camera', 'manual-intent', 'manual-pose'];
+  applyMode(order[(order.indexOf(mode) + 1) % order.length]);
+}
+
+function setGestureTuning(patch: DeepPartial<GestureTuning>): void {
+  recognizer.setTuning(patch);
+  manualPose.refresh(recognizer.settings);
+  tuningPanel?.refresh();
+  updateHud();
+}
+
+function setLocomotionTuning(patch: Partial<LocomotionTuning>): void {
+  locomotion.setTuning(patch);
+  tuningPanel?.refresh();
+  updateHud();
+}
+
+function setManualIntent(kind: GestureKind): void {
+  if (mode !== 'manual-intent') applyMode('manual-intent');
+  manualInput.setIntent(kind);
+  updateHud();
+}
+
+tuningPanel = new TuningPanel({
+  container: tuningEl,
+  getGestureTuning: () => recognizer.settings,
+  getLocomotionTuning: () => locomotion.settings,
+  onGestureTuning: setGestureTuning,
+  onLocomotionTuning: setLocomotionTuning,
+  onMode: applyMode,
+  onPose: selectManualPose,
+});
+
+let fps = 0;
+let hudFrames = 0;
+let lastHudTime = performance.now();
+
+function updateHud(): void {
+  const info = renderer.info.render;
+  const stats = validation.stats;
+  const motion = locomotion.state;
+  const gesture = mode === 'manual-intent' ? null : lastGesture;
+  const gestureActive =
+    mode === 'manual-intent'
+      ? manualInput.kind
+      : gesture?.active ?? 'none';
+  const candidate =
+    mode === 'manual-intent'
+      ? manualInput.kind
+      : gesture?.candidate ?? 'none';
+  const scores = gesture
+    ? `L <b>${gesture.scores.left.toFixed(2)}</b> · R <b>${gesture.scores.right.toFixed(2)}</b> · U <b>${gesture.scores.up.toFixed(2)}</b> · D <b>${gesture.scores.down.toFixed(2)}</b>`
+    : '<b>--</b>';
+  const gates = gesture
+    ? `L:${gesture.gates.left ? 1 : 0} R:${gesture.gates.right ? 1 : 0} U:${gesture.gates.up ? 1 : 0} D:${gesture.gates.down ? 1 : 0}`
+    : '--';
+  const timers = gesture
+    ? `enter <b>${gesture.enterTimer.toFixed(2)}</b> · release <b>${gesture.releaseTimer.toFixed(2)}</b> · cool <b>${gesture.cooldown.toFixed(2)}</b>`
+    : '--';
+  const pose =
+    mode === 'manual-pose' ? ` · 姿态 <b>${manualPose.poseName}</b>` : '';
+  const lines = [
+    `骨骼 <b>${stats.bones}</b> · 必需 <b>18</b> · 可选 <b>${stats.bones - 18}</b>`,
+    `木偶 <b>${stats.triangles.toLocaleString()}</b> 三角形 · <b>${stats.drawCalls}</b> draw · <b>${stats.materials}</b> 材质`,
+    `模式 <b>${INPUT_MODE_LABELS[mode]}</b>${pose} · 根 x <b>${motion.x.toFixed(2)}</b> · y <b>${motion.y.toFixed(2)}</b> · 意图 <b>${gestureActive}</b>`,
+    `手势 候选 <b>${candidate}</b> · 分 ${scores}`,
+    `门 <b>${gates}</b> · 计时 ${timers}`,
+    `渲染 <b>${info.calls}</b> calls · <b>${info.triangles.toLocaleString()}</b> 三角形 · <b>${fps}</b> fps`,
+    `手指 <b>${handsOn ? '开' : '关'}</b> · 腿部 <b>${legsOn ? '开' : '关'}</b> · 弹簧 <b>${springs.isEnabled ? '开' : '关'}</b> · <b>${paused ? '暂停' : '运行'}</b>`,
+  ];
+
+  if (driver.missingBones.length) {
+    lines.push(`<span class="err">缺失骨骼: ${driver.missingBones.join(', ')}</span>`);
+  }
+  if (validation.errors.length) {
+    lines.push(`<span class="err">自检: ${validation.errors[0]}</span>`);
+  } else if (validation.warnings.length) {
+    lines.push(`<span class="warn">提示: ${validation.warnings[0]}</span>`);
+  }
+
+  statsEl.innerHTML = lines.join('<br>');
+}
+
+applyMode(mode);
+
+window.addEventListener('keydown', (event) => {
+  if (event.repeat) return;
+  if (event.code === 'Space') {
+    event.preventDefault();
+    paused = !paused;
+    driver.setEnabled(!paused);
+    if (paused) {
+      applyStatus('已暂停 · 空格继续', 'warn');
+    } else {
+      applyConnectionStatus();
+    }
+    updateHud();
+    return;
+  }
+
+  if (mode === 'manual-pose') {
+    const pose = MANUAL_POSE_KEYS[event.key];
+    if (pose) {
+      event.preventDefault();
+      selectManualPose(pose);
+      return;
+    }
+  }
+
+  switch (event.key.toLowerCase()) {
+    case 'r':
+      resetPose();
+      break;
+    case 'm':
+      cycleMode();
+      break;
+    case 'b':
+      bonesHelper.visible = !bonesHelper.visible;
+      flashStatus(`骨骼叠加 ${bonesHelper.visible ? '开' : '关'}`, 'ok');
+      break;
+    case 't':
+      springs.setEnabled(!springs.isEnabled);
+      flashStatus(`弹簧骨骼 ${springs.isEnabled ? '开' : '关'}`, 'ok');
+      updateHud();
+      break;
+    case 'h':
+      handsOn = !handsOn;
+      rebuildDriver();
+      flashStatus(`手指驱动 ${handsOn ? '开' : '关'}`, 'ok');
+      break;
+    case 'l':
+      legsOn = !legsOn;
+      rebuildDriver();
+      flashStatus(`腿部驱动 ${legsOn ? '开' : '关'}`, 'ok');
+      break;
+    default:
+      break;
+  }
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+const clock = new THREE.Clock();
+
+function animate(now: number): void {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.1);
+
+  if (!paused) {
+    let intent = noIntent;
+    if (mode === 'manual-intent') {
+      intent = manualInput.intent;
+    } else {
+      const pose =
+        mode === 'manual-pose' ? manualPose.landmarks : source.frame.pose;
+      const aspect = mode === 'manual-pose' ? 1 : source.aspect;
+      lastGesture = recognizer.update(dt, pose, aspect);
+      intent = lastGesture.intent;
+    }
+    locomotion.update(dt, intent);
+    driver.update(dt, mode === 'camera' ? source.frame : emptyFrame);
+    springs.update(dt);
+  }
+
+  const height = puppet.root.position.y;
+  const shadowScale = THREE.MathUtils.clamp(1 - height * 0.35, 0.72, 1);
+  contactShadow.position.x = puppet.root.position.x;
+  contactShadow.scale.setScalar(shadowScale);
+  contactShadowMaterial.opacity = 0.85 * shadowScale;
+
+  controls.update();
+  renderer.render(scene, camera);
+
+  hudFrames += 1;
+  if (now - lastHudTime >= 500) {
+    fps = Math.round((hudFrames * 1000) / (now - lastHudTime));
+    hudFrames = 0;
+    lastHudTime = now;
+    updateHud();
+  }
+}
+
+updateHud();
+requestAnimationFrame(animate);
+
+declare global {
+  interface Window {
+    __PUPPET_DEBUG__?: Record<string, unknown>;
+  }
+}
+
+window.__PUPPET_DEBUG__ = {
+  scene,
+  camera,
+  renderer,
+  controls,
+  puppet,
+  validation,
+  springs,
+  source,
+  locomotion,
+  manualInput,
+  manualPose,
+  recognizer,
+  get tuningPanel() {
+    return tuningPanel;
+  },
+  get driver() {
+    return driver;
+  },
+  get inputMode() {
+    return mode;
+  },
+  get gesture() {
+    return lastGesture;
+  },
+  get pose() {
+    return manualPose.poseName;
+  },
+  setMode: (next: string) => {
+    applyMode(parseInputMode(next));
+    return mode;
+  },
+  setPose: (name: SyntheticPoseName) => {
+    selectManualPose(name);
+    return manualPose.poseName;
+  },
+  setIntent: (kind: GestureKind) => {
+    setManualIntent(kind);
+    return manualInput.kind;
+  },
+  setGestureTuning,
+  setLocomotionTuning,
+  getState: () => ({
+    mode,
+    active:
+      mode === 'manual-intent'
+        ? manualInput.kind
+        : lastGesture?.active ?? 'none',
+    candidate: lastGesture?.candidate ?? 'none',
+    scores: lastGesture?.scores ?? null,
+    gates: lastGesture?.gates ?? null,
+    enterTimer: lastGesture?.enterTimer ?? 0,
+    releaseTimer: lastGesture?.releaseTimer ?? 0,
+    pose: manualPose.poseName,
+    manualIntent: manualInput.kind,
+    root: locomotion.state,
+    paused,
+    gestureTuning: recognizer.settings,
+    locomotionTuning: locomotion.settings,
+    source: { ready: source.isReady, aspect: source.aspect },
+  }),
+  resetPose,
+};
