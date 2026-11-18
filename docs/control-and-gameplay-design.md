@@ -1,9 +1,9 @@
 # 玩法与控制设计（占位稿）
 
-> 状态：**占位稿；手势部分已拆出（2026-11-15）；舞台/开幕式与玩法已细化为独立设计稿（2026-11-17，见下）；已确认“腿部不做动捕、木偶悬空”，`hips` 迁移降级为可选架构整理；弹簧方案见 spring-bones-design.md**
+> 状态：**占位稿；手势部分已拆出（2026-11-15）；舞台/开幕式与玩法已细化为独立设计稿（2026-11-17，见下）；舞台 v1 施工后二轮讨论放大尺度/装潢/游戏相机，空间数学见 theater-decoration-scale.md、排程见 stage-rebuild-roadmap.md（2026-11-17）；已确认“腿部不做动捕、木偶悬空”，`hips` 迁移降级为可选架构整理；弹簧方案见 spring-bones-design.md**
 > 日期：2026-11-15（2026-11-17 拆出舞台与玩法设计稿）
 > 约定：木偶 rig 已跑通；手势初稿见 [gesture-control-design.md](./gesture-control-design.md)
-> 关联：[stage-and-opening-design.md](./stage-and-opening-design.md)（舞台+开幕式权威）、[game-loop-design.md](./game-loop-design.md)（玩法权威）、[gesture-control-design.md](./gesture-control-design.md)、[puppet-rig-design.md](./puppet-rig-design.md)、[spring-bones-design.md](./spring-bones-design.md)、[phase-1-plan.md](./phase-1-plan.md)
+> 关联：[stage-and-opening-design.md](./stage-and-opening-design.md)（舞台+开幕式权威）、[game-loop-design.md](./game-loop-design.md)（玩法权威）、[theater-decoration-scale.md](./theater-decoration-scale.md)（剧院装潢·相对尺寸/空间数学权威，取代旧舞台尺度）、[stage-rebuild-roadmap.md](./stage-rebuild-roadmap.md)（后续工作路线图）、[gesture-control-design.md](./gesture-control-design.md)、[puppet-rig-design.md](./puppet-rig-design.md)、[spring-bones-design.md](./spring-bones-design.md)、[phase-1-plan.md](./phase-1-plan.md)
 > 本文只锁定已确认前提，不维护手势阈值与关卡细节
 
 ---
@@ -92,7 +92,7 @@ SceneVisuals       ScarfSpring / RingSpring / LegSpring（计划）→ 只读骨
 
 1. **手势语义**：初稿见 [gesture-control-design.md](./gesture-control-design.md)，左右屏幕语义可后改，上/下已确认映射身体高度（当前 `root.y`；`hips` 迁移为可选项），上举手高度仍可调；
 2. **根运动**：✅ 已设计——速度/加速度/场地边界按数学扩大，见 [game-loop-design.md](./game-loop-design.md) §3 与 [stage-and-opening-design.md](./stage-and-opening-design.md) §6（stageRadius 1.1→1.8、maxHeight 0.8→1.2）；
-3. **场地与镜头**：✅ 已设计——纯剧院舞台（不建竞技场盒）、隐形反弹边界、相机始终看向木偶，见 [stage-and-opening-design.md](./stage-and-opening-design.md) §3/§6/§7；
+3. **场地与镜头**：✅ 已设计——纯剧院舞台（不建竞技场盒）、隐形反弹边界、相机始终看向木偶，见 [stage-and-opening-design.md](./stage-and-opening-design.md) §3/§6/§7；**尺度放大 + 装潢 + 游戏 xoy 跟随相机的空间数学（以木偶身高=1U、视锥公平性、包围盒、光锥落地）见 [theater-decoration-scale.md](./theater-decoration-scale.md)，旧台口 5.2×3.5 作废**；
 4. **加载与开场**：✅ 已设计——幕布闭合遮加载→对开→木偶降落→亮相→提示→倒计时，含摄像头被拒回退，见 [stage-and-opening-design.md](./stage-and-opening-design.md) §8；
 5. **玩法循环**：✅ 已设计——躲避弹力球，3 心 + 6 关 + x/y 躲避面，伪物理反弹 + 落点预告 + 擦弹计分，见 [game-loop-design.md](./game-loop-design.md)；
 6. **反馈**：木偶前倾、腿摆、地面滚动、音效、尘埃；
