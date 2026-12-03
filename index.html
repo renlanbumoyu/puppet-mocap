@@ -469,6 +469,30 @@
         accent-color: var(--accent);
         cursor: pointer;
       }
+      .sp-select {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        align-items: center;
+        gap: 8px;
+        margin: 6px 0;
+        color: var(--muted);
+      }
+      .sp-select select {
+        min-width: 0;
+        width: 100%;
+        padding: 5px;
+        color: var(--ink);
+        background: #231b15;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        font: inherit;
+      }
+      .sp-note { color: var(--muted); font-size: 10px; line-height: 1.6; }
+      .sp-chip:disabled { opacity: 0.4; cursor: default; }
+      .sp-chip:focus-visible, .sp-btn:focus-visible, .sp-select select:focus-visible {
+        outline: 2px solid var(--accent-2);
+        outline-offset: 2px;
+      }
       .sp-chips {
         display: flex;
         flex-wrap: wrap;
@@ -557,6 +581,7 @@
       </div>
     </div>
 
+    <section id="practice" aria-label="手掌与键盘横移练习"></section>
     <div id="tuning"></div>
     <div id="stagepanel"></div>
     <button id="restorehud" type="button">显示界面 · V</button>

@@ -1,16 +1,20 @@
 import type * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { DEFAULT_LOOK, type StageLook, type TheaterStage } from '../scene/TheaterStage';
+import { STAGE_ASPECTS, type StageAspect, type StageView } from '../scene/StageCamera';
+import { STAGE_POSES, type StagePose } from '../scene/StageLayout';
 
 export interface StagePanelOptions {
   container: HTMLElement;
   stage: TheaterStage;
   renderer: THREE.WebGLRenderer;
   controls: OrbitControls;
-  camera: THREE.PerspectiveCamera;
-  home: { position: THREE.Vector3; target: THREE.Vector3 };
-  isFollow: () => boolean;
-  setFollow: (follow: boolean) => void;
+  getView: () => StageView;
+  setView: (view: StageView) => void;
+  getAspect: () => StageAspect;
+  setAspect: (aspect: StageAspect) => void;
+  getPose: () => StagePose;
+  setPose: (pose: StagePose) => void;
   onClean?: () => void;
 }
 
@@ -28,6 +32,8 @@ export class StagePanel {
   private readonly sliders = new Map<string, { input: HTMLInputElement; value: HTMLElement; def: SliderDef }>();
   private readonly viewChips: HTMLButtonElement[] = [];
   private readonly rotateChip: HTMLButtonElement;
+  private readonly poseSelect: HTMLSelectElement;
+  private readonly aspectSelect: HTMLSelectElement;
   private readonly opts: StagePanelOptions;
 
   constructor(opts: StagePanelOptions) {
@@ -38,12 +44,14 @@ export class StagePanel {
 
     const head = document.createElement('div');
     head.className = 'sp-head';
-    head.innerHTML = '<span>舞台 · STAGE</span><span class="sp-sub">实时</span>';
+    head.innerHTML = '<span>舞台 · STAGE</span><span class="sp-sub">剧院 · 月夜</span>';
     container.appendChild(head);
 
     const body = document.createElement('div');
     body.className = 'sp-body';
     container.appendChild(body);
+    container.addEventListener('keydown', (event) => event.stopPropagation());
+    container.addEventListener('keyup', (event) => event.stopPropagation());
 
     const lookSection = this.section(body, '灯光与幕布');
     this.slider(lookSection, 'curtain', {
@@ -80,12 +88,12 @@ export class StagePanel {
     const camSection = this.section(body, '镜头');
     const viewRow = document.createElement('div');
     viewRow.className = 'sp-chips';
-    const panorama = this.chip(viewRow, '全景', !opts.isFollow(), () => {
-      opts.setFollow(false);
+    const panorama = this.chip(viewRow, '全景', opts.getView() === 'panorama', () => {
+      opts.setView('panorama');
       this.syncView();
     });
-    const follow = this.chip(viewRow, '跟木偶', opts.isFollow(), () => {
-      opts.setFollow(true);
+    const follow = this.chip(viewRow, '游戏', opts.getView() === 'game', () => {
+      opts.setView('game');
       this.syncView();
     });
     this.viewChips.push(panorama, follow);
@@ -99,11 +107,21 @@ export class StagePanel {
       this.rotateChip.classList.toggle('active', controls.autoRotate);
     });
     rotateRow.appendChild(this.resetButton('复位视角', () => {
-      opts.camera.position.copy(opts.home.position);
-      controls.target.copy(opts.home.target);
-      controls.update();
+      opts.setView(opts.getView());
+      this.syncView();
     }));
     camSection.appendChild(rotateRow);
+    this.aspectSelect = this.select(camSection, '画幅', STAGE_ASPECTS, opts.getAspect(), (aspect) => {
+      opts.setAspect(aspect);
+      this.syncView();
+    });
+
+    const auditSection = this.section(body, '空间摆位 · 不修改移动参数');
+    this.poseSelect = this.select(auditSection, '木偶位置', STAGE_POSES, opts.getPose(), opts.setPose);
+    const note = document.createElement('p');
+    note.className = 'sp-note';
+    note.textContent = '摆位时暂停输入驱动；选择实时输入回到中央。全景查看剧院，游戏镜头查看木偶与月夜天幕。';
+    auditSection.appendChild(note);
 
     const actionRow = document.createElement('div');
     actionRow.className = 'sp-chips';
@@ -124,6 +142,26 @@ export class StagePanel {
       actionRow.appendChild(this.resetButton('纯净视角', () => opts.onClean?.()));
     }
     body.appendChild(actionRow);
+    this.refresh();
+  }
+
+  private select<K extends string>(parent: HTMLElement, text: string, options: Record<K, { label: string }>, value: K, onChange: (key: K) => void): HTMLSelectElement {
+    const label = document.createElement('label');
+    label.className = 'sp-select';
+    label.append(text);
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', text);
+    for (const key of Object.keys(options) as K[]) {
+      const option = document.createElement('option');
+      option.value = key;
+      option.textContent = options[key].label;
+      select.appendChild(option);
+    }
+    select.value = value;
+    select.addEventListener('change', () => onChange(select.value as K));
+    label.appendChild(select);
+    parent.appendChild(label);
+    return select;
   }
 
   private section(parent: HTMLElement, title: string): HTMLElement {
@@ -180,9 +218,13 @@ export class StagePanel {
   }
 
   private syncView(): void {
-    const follow = this.opts.isFollow();
-    this.viewChips[0].classList.toggle('active', !follow);
-    this.viewChips[1].classList.toggle('active', follow);
+    const game = this.opts.getView() === 'game';
+    this.viewChips[0].classList.toggle('active', !game);
+    this.viewChips[1].classList.toggle('active', game);
+    this.viewChips[0].setAttribute('aria-pressed', String(!game));
+    this.viewChips[1].setAttribute('aria-pressed', String(game));
+    this.rotateChip.disabled = game;
+    this.rotateChip.classList.toggle('active', this.opts.controls.autoRotate);
   }
 
   refresh(): void {
@@ -202,6 +244,7 @@ export class StagePanel {
       s.value.textContent = s.def.format(v);
     }
     this.syncView();
-    this.rotateChip.classList.toggle('active', this.opts.controls.autoRotate);
+    this.poseSelect.value = this.opts.getPose();
+    this.aspectSelect.value = this.opts.getAspect();
   }
 }

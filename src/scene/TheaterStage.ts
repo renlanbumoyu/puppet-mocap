@@ -1,15 +1,13 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { catenaryDroop, solveCatenary } from './catenary';
-
-export const STAGE_BOUNDS = {
-  openingHalfWidth: 2.6,
-  openingHeight: 3.5,
-  floorY: 0,
-  backZ: -1.5,
-  frontZ: 2.5,
-  prosceniumZ: 1.8,
-} as const;
+import { createWoodSurface, WOOD_TILE } from './WoodSurface';
+import { createVelvetSurface, VELVET_TILE } from './VelvetSurface';
+import { createStageArchitecture } from './StageArchitecture';
+import { drawTheaterBackdrop } from './TheaterBackdrop';
+import {
+  STAGE_BOUNDS, CURTAIN_LAYOUT, STAGE_BLOCKS, SIDE_CURTAINS, spotFootprint, WU_PER_U,
+} from './StageLayout';
 
 export const STAGE_PALETTE = {
   velvet: '#7a1f2b',
@@ -19,8 +17,8 @@ export const STAGE_PALETTE = {
   wood: '#8a5a33',
   woodDark: '#5e3c20',
   plaster: '#e8dcc8',
-  cycTop: '#b8863f',
-  cycBottom: '#1c0f06',
+  cycTop: '#101b27',
+  cycBottom: '#232c29',
   footlight: '#ffd9a0',
   spot: '#ffe6c0',
   gelRed: '#8e2433',
@@ -36,7 +34,7 @@ export interface StageLook {
 }
 
 export const DEFAULT_LOOK: StageLook = {
-  curtainOpen: 0.82,
+  curtainOpen: 1,
   spotIntensity: 70,
   godRay: 0.045,
   dust: 0.6,
@@ -54,14 +52,12 @@ export interface TheaterStage {
   dispose(): void;
 }
 
-const HAS_DOM = typeof document !== 'undefined';
-
 function canvasTexture(
   w: number,
   h: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
 ): THREE.CanvasTexture | null {
-  if (!HAS_DOM) return null;
+  if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -74,24 +70,10 @@ function canvasTexture(
   return tex;
 }
 
-function rbox(
-  w: number,
-  h: number,
-  d: number,
-  material: THREE.Material,
-  radius = 0.02,
-): THREE.Mesh {
-  const mesh = new THREE.Mesh(
-    new RoundedBoxGeometry(w, h, d, 3, Math.min(radius, Math.min(w, h, d) * 0.4)),
-    material,
-  );
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
 function makeMaterials() {
+  const velvetSurface = createVelvetSurface();
   const velvet = new THREE.MeshPhysicalMaterial({
+    ...velvetSurface,
     color: STAGE_PALETTE.velvet,
     roughness: 0.92,
     metalness: 0,
@@ -101,6 +83,7 @@ function makeMaterials() {
     side: THREE.DoubleSide,
   });
   const velvetDark = new THREE.MeshPhysicalMaterial({
+    ...velvetSurface,
     color: STAGE_PALETTE.velvetDark,
     roughness: 0.95,
     metalness: 0,
@@ -121,64 +104,24 @@ function makeMaterials() {
     emissive: new THREE.Color('#3a2c08'),
     emissiveIntensity: 0.4,
   });
-  const plaster = new THREE.MeshStandardMaterial({
-    color: STAGE_PALETTE.plaster,
-    roughness: 0.9,
+  const architecture = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.48,
+    metalness: 0.58,
+  });
+  const wood = new THREE.MeshStandardMaterial({
+    ...createWoodSurface(),
+    roughness: 1,
     metalness: 0,
   });
-  const woodTex = canvasTexture(512, 512, (ctx, w, h) => {
-    ctx.fillStyle = STAGE_PALETTE.wood;
-    ctx.fillRect(0, 0, w, h);
-    const planks = 8;
-    for (let i = 0; i < planks; i++) {
-      const x = (i / planks) * w;
-      const shade = 0.86 + ((i * 37) % 13) / 13 * 0.28;
-      ctx.fillStyle = `rgba(${Math.round(94 * shade)}, ${Math.round(60 * shade)}, ${Math.round(32 * shade)}, 0.55)`;
-      ctx.fillRect(x, 0, w / planks - 2, h);
-      ctx.fillStyle = 'rgba(30, 18, 9, 0.6)';
-      ctx.fillRect(x + w / planks - 2, 0, 2, h);
-      for (let g = 0; g < 26; g++) {
-        const gy = (g / 26) * h + ((i * 17 + g * 7) % 11);
-        ctx.strokeStyle = `rgba(60, 38, 18, ${0.05 + ((g * 13) % 7) / 70})`;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(x + 2, gy);
-        ctx.bezierCurveTo(x + w / planks * 0.3, gy + 4, x + w / planks * 0.6, gy - 4, x + w / planks - 3, gy + 2);
-        ctx.stroke();
-      }
-    }
-  });
-  if (woodTex) {
-    woodTex.wrapS = THREE.RepeatWrapping;
-    woodTex.wrapT = THREE.RepeatWrapping;
-    woodTex.repeat.set(3, 2);
-  }
-  const wood = new THREE.MeshStandardMaterial({
-    color: STAGE_PALETTE.wood,
-    roughness: 0.72,
-    metalness: 0.05,
-    ...(woodTex ? { map: woodTex } : {}),
-  });
-  const cycTex = canvasTexture(32, 256, (ctx, w, h) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, STAGE_PALETTE.cycTop);
-    grad.addColorStop(0.45, '#5e3a1e');
-    grad.addColorStop(1, STAGE_PALETTE.cycBottom);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-    const glow = ctx.createRadialGradient(w / 2, h * 0.62, 2, w / 2, h * 0.62, w * 0.9);
-    glow.addColorStop(0, 'rgba(255, 224, 170, 0.22)');
-    glow.addColorStop(1, 'rgba(255, 224, 170, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, w, h);
-  });
+  const cycTex = canvasTexture(2048, 1024, drawTheaterBackdrop);
   const cyc = new THREE.MeshBasicMaterial({
     color: cycTex ? '#ffffff' : STAGE_PALETTE.cycTop,
     toneMapped: true,
     fog: false,
     ...(cycTex ? { map: cycTex } : {}),
   });
-  return { velvet, velvetDark, gold, goldBright, plaster, wood, cyc };
+  return { velvet, velvetDark, gold, goldBright, architecture, wood, cyc };
 }
 
 interface CurtainPanel {
@@ -190,9 +133,6 @@ interface CurtainPanel {
 
 const CURTAIN_SEG_U = 22;
 const CURTAIN_SEG_V = 44;
-const CURTAIN_TOP = 3.42;
-const CURTAIN_BOTTOM = 0.02;
-const CURTAIN_Z = 1.55;
 const CURTAIN_FOLDS = 9;
 
 function curtainPoint(
@@ -201,19 +141,35 @@ function curtainPoint(
   side: number,
   open: number,
   phase: number,
+  gathered: boolean,
   out: THREE.Vector3,
 ): void {
-  const width = THREE.MathUtils.lerp(2.62, 0.98, open);
-  const xc = side * THREE.MathUtils.lerp(1.31, 2.12, open);
-  const amp = 0.05 + 0.08 * open;
-  const y = THREE.MathUtils.lerp(CURTAIN_TOP, CURTAIN_BOTTOM, u);
-  const widthHere = width * (1 + 0.07 * u);
-  let x = xc + (v - 0.5) * widthHere;
-  x += side * 0.12 * open * (1 - u);
-  const envelope = 0.5 + 0.5 * (1 - u);
-  const fold = Math.sin(CURTAIN_FOLDS * Math.PI * v + phase);
-  const bulge = Math.sin(Math.PI * u) * (1 - 0.4 * open);
-  const z = CURTAIN_Z + amp * fold * envelope + 0.05 * bulge;
+  const width = THREE.MathUtils.lerp(CURTAIN_LAYOUT.closedWidth, CURTAIN_LAYOUT.openWidth, open);
+  const xc = side * THREE.MathUtils.lerp(CURTAIN_LAYOUT.closedCenter, CURTAIN_LAYOUT.openCenter, open);
+  const y = THREE.MathUtils.lerp(CURTAIN_LAYOUT.top, CURTAIN_LAYOUT.bottom, u);
+  if (gathered) {
+    const inward = side < 0 ? v : 1 - v;
+    const waist = Math.pow(Math.sin(Math.PI * Math.pow(u, 1.55)), 4);
+    const rowWidth = width * (1 - 0.62 * open * waist);
+    const x = xc + side * (width / 2 - inward * rowWidth);
+    const edge = Math.sin(Math.PI * inward);
+    const angle = Math.PI * 2 * (5 * inward + 0.16 * open * Math.sin(Math.PI * u));
+    const pleat = 0.82 * Math.sin(angle) + 0.18 * Math.sin(2 * angle);
+    const amplitude = CURTAIN_LAYOUT.depth * 0.4 * (0.72 + 0.28 * open)
+      * (0.75 + 0.25 * Math.sin(Math.PI * u)) * (1 - 0.65 * open * waist);
+    const z = CURTAIN_LAYOUT.z + amplitude * edge * pleat
+      + CURTAIN_LAYOUT.depth * 0.025 * Math.sin(Math.PI * u);
+    const hem = 0.1 * open * Math.pow(u, 12) * edge * edge;
+    out.set(x, y + hem, z);
+    return;
+  }
+  const x = xc + (v - 0.5) * width;
+  // Fade folds at both hems so the closed panels meet at the same depth.
+  const amp = CURTAIN_LAYOUT.depth * (0.12 + 0.3 * open);
+  const envelope = 1 - 0.5 * u;
+  const fold = Math.sin(CURTAIN_FOLDS * Math.PI * v + phase) * Math.sin(Math.PI * v);
+  const bulge = CURTAIN_LAYOUT.depth * 0.04 * Math.sin(Math.PI * u) * (1 - 0.4 * open);
+  const z = CURTAIN_LAYOUT.z + amp * fold * envelope + bulge;
   out.set(x, y, z);
 }
 
@@ -221,23 +177,26 @@ function makeCurtainPanel(
   side: number,
   phase: number,
   material: THREE.Material,
+  segU = CURTAIN_SEG_U,
+  segV = CURTAIN_SEG_V,
+  gathered = true,
 ): CurtainPanel {
-  const rows = CURTAIN_SEG_U + 1;
-  const cols = CURTAIN_SEG_V + 1;
-  const count = rows * cols;
-  const positions = new Float32Array(count * 3);
-  const uvs = new Float32Array(count * 2);
+  const rows = segU + 1;
+  const cols = segV + 1;
+  const positions = new Float32Array(rows * cols * 3);
+  const uvs = new Float32Array(rows * cols * 2);
   const indices: number[] = [];
   const tmp = new THREE.Vector3();
   for (let i = 0; i < rows; i++) {
     for (let j = 0; j < cols; j++) {
       const idx = i * cols + j;
-      uvs[idx * 2] = j / CURTAIN_SEG_V;
-      uvs[idx * 2 + 1] = 1 - i / CURTAIN_SEG_U;
+      // Keep rest-fabric coordinates fixed while the procedural gathering compresses the panel.
+      uvs[idx * 2] = j / segV * CURTAIN_LAYOUT.closedWidth / VELVET_TILE.width;
+      uvs[idx * 2 + 1] = (1 - i / segU) * (CURTAIN_LAYOUT.top - CURTAIN_LAYOUT.bottom) / VELVET_TILE.height;
     }
   }
-  for (let i = 0; i < CURTAIN_SEG_U; i++) {
-    for (let j = 0; j < CURTAIN_SEG_V; j++) {
+  for (let i = 0; i < segU; i++) {
+    for (let j = 0; j < segV; j++) {
       const a = i * cols + j;
       const b = (i + 1) * cols + j;
       const c = (i + 1) * cols + j + 1;
@@ -246,21 +205,20 @@ function makeCurtainPanel(
     }
   }
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = false;
   mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-
+  let previousOpen = NaN;
   const setOpen = (open: number) => {
-    const o = THREE.MathUtils.clamp(open, 0, 1);
+    const o = Number.isFinite(open) ? THREE.MathUtils.clamp(open, 0, 1) : DEFAULT_LOOK.curtainOpen;
+    if (o === previousOpen) return;
+    previousOpen = o;
     for (let i = 0; i < rows; i++) {
-      const u = i / CURTAIN_SEG_U;
       for (let j = 0; j < cols; j++) {
-        const v = j / CURTAIN_SEG_V;
-        curtainPoint(u, v, side, o, phase, tmp);
+        curtainPoint(i / segU, j / segV, side, o, phase, gathered, tmp);
         const idx = (i * cols + j) * 3;
         positions[idx] = tmp.x;
         positions[idx + 1] = tmp.y;
@@ -269,6 +227,7 @@ function makeCurtainPanel(
     }
     geometry.attributes.position.needsUpdate = true;
     geometry.computeVertexNormals();
+    geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
   };
   setOpen(DEFAULT_LOOK.curtainOpen);
@@ -287,7 +246,7 @@ function makeSwag(
   const span = x1 - x0;
   const cat = solveCatenary(span, span * 1.16);
   const segV = 26;
-  const segU = 6;
+  const segU = 16;
   const rows = segU + 1;
   const cols = segV + 1;
   const positions = new Float32Array(rows * cols * 3);
@@ -302,7 +261,8 @@ function makeSwag(
       const droop = catenaryDroop((v - 0.5) * span, cat);
       const yBottom = topY - droop;
       const y = THREE.MathUtils.lerp(topY, yBottom, u);
-      const fold = Math.sin(7 * Math.PI * v) * 0.02 * u;
+      const fold = Math.sin(7 * Math.PI * v) * 0.02 * u
+        + 0.09 * Math.sin(Math.PI * v) * Math.sin(Math.PI * u) * Math.sin(6 * Math.PI * u);
       const idx = (i * cols + j) * 3;
       positions[idx] = x;
       positions[idx + 1] = y;
@@ -332,198 +292,191 @@ function makeSwag(
   group.add(mesh);
 
   const edgeCurve = new THREE.CatmullRomCurve3(edgePoints);
-  const trim = new THREE.Mesh(
+  const trimParts = [
     new THREE.TubeGeometry(edgeCurve, 40, 0.022, 6, false),
-    trimMaterial,
-  );
+    new THREE.SphereGeometry(0.05, 12, 10).translate(x0, topY - 0.02, z + 0.02),
+    new THREE.CylinderGeometry(0.035, 0.05, 0.14, 10).translate(x0, topY - 0.12, z + 0.02),
+  ];
+  const trim = new THREE.Mesh(mergeGeometries(trimParts)!, trimMaterial);
+  trimParts.forEach((part) => part.dispose());
   group.add(trim);
-
-  const tassel = new THREE.Group();
-  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 10), trimMaterial);
-  const fringe = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.035, 0.05, 0.14, 10),
-    trimMaterial,
-  );
-  fringe.position.y = -0.1;
-  tassel.add(knot, fringe);
-  tassel.position.set(x0, topY - 0.02, z + 0.02);
-  group.add(tassel);
   return group;
 }
 
-function makeFootlight(
-  x: number,
-  z: number,
-  gold: THREE.Material,
-  glowTex: THREE.Texture | null,
-): { group: THREE.Group; lens: THREE.Mesh; halo: THREE.Sprite | null } {
+const FOOTLIGHT_COUNT = 16;
+const FOOTLIGHT_HALO_SIZE = 0.42;
+
+interface FootlightResources {
+  housing: THREE.BufferGeometry;
+  lens: THREE.BufferGeometry;
+  lensMaterial: THREE.MeshStandardMaterial;
+  halo: { geometry: THREE.BufferGeometry; material: THREE.ShaderMaterial } | null;
+}
+
+function makeFootlightBank(side: number, gold: THREE.Material, shared: FootlightResources): THREE.Group {
   const group = new THREE.Group();
-  const housing = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.05, 0.062, 0.06, 12),
-    gold,
-  );
-  housing.position.y = 0.03;
-  housing.castShadow = true;
-  const lensMat = new THREE.MeshStandardMaterial({
-    color: STAGE_PALETTE.footlight,
-    emissive: new THREE.Color(STAGE_PALETTE.footlight),
-    emissiveIntensity: 2.2,
-    roughness: 0.4,
-    toneMapped: false,
-  });
-  const lens = new THREE.Mesh(new THREE.SphereGeometry(0.038, 12, 10), lensMat);
-  lens.position.y = 0.075;
+  group.name = side < 0 ? 'footlights-left' : 'footlights-right';
+  const count = FOOTLIGHT_COUNT / 2;
+  const halfWidth = 3.4 * WU_PER_U;
+  group.position.set(side * halfWidth * count / (FOOTLIGHT_COUNT - 1), 0, 1.5 * WU_PER_U);
+  const housing = new THREE.InstancedMesh(shared.housing, gold, count);
+  housing.name = 'footlight-housing';
+  const lens = new THREE.InstancedMesh(shared.lens, shared.lensMaterial, count);
+  lens.name = 'footlight-lens';
   group.add(housing, lens);
-  let halo: THREE.Sprite | null = null;
-  if (glowTex) {
-    const spriteMat = new THREE.SpriteMaterial({
-      map: glowTex,
-      color: STAGE_PALETTE.footlight,
-      transparent: true,
-      opacity: 0.5,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    halo = new THREE.Sprite(spriteMat);
-    halo.scale.setScalar(0.42);
-    halo.position.y = 0.08;
+  const halo = shared.halo ? new THREE.InstancedMesh(shared.halo.geometry, shared.halo.material, count) : null;
+  const haloCenters = new THREE.Box3();
+  if (halo) {
+    halo.name = 'footlight-halo';
     group.add(halo);
   }
-  group.position.set(x, 0, z);
-  return { group, lens, halo };
+  const matrix = new THREE.Matrix4();
+  const point = new THREE.Vector3();
+  for (let i = 0; i < count; i++) {
+    const index = i + (side < 0 ? 0 : count);
+    const x = THREE.MathUtils.lerp(-halfWidth, halfWidth, index / (FOOTLIGHT_COUNT - 1)) - group.position.x;
+    housing.setMatrixAt(i, matrix.makeTranslation(x, 0.03, 0));
+    lens.setMatrixAt(i, matrix.makeTranslation(x, 0.075, 0));
+    if (halo) {
+      matrix.makeScale(FOOTLIGHT_HALO_SIZE, FOOTLIGHT_HALO_SIZE, FOOTLIGHT_HALO_SIZE);
+      matrix.setPosition(x, 0.08, 0);
+      halo.setMatrixAt(i, matrix);
+      haloCenters.expandByPoint(point.set(x, 0.08, 0));
+    }
+  }
+  for (const mesh of [housing, lens, halo]) {
+    if (!mesh) continue;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
+  }
+  // Billboard corners rotate outside the flat source quad's box.
+  if (halo) halo.boundingBox!.copy(haloCenters).expandByScalar(FOOTLIGHT_HALO_SIZE * Math.SQRT1_2);
+  return group;
+}
+
+// Source transforms must be identity before fitting.
+function fitBounds(object: THREE.Object3D, center: readonly number[], size: readonly number[]): void {
+  const box = new THREE.Box3().setFromObject(object);
+  const sourceCenter = box.getCenter(new THREE.Vector3());
+  const sourceSize = box.getSize(new THREE.Vector3());
+  object.scale.set(size[0] / sourceSize.x, size[1] / sourceSize.y, size[2] / sourceSize.z);
+  object.position.set(center[0], center[1], center[2]).sub(sourceCenter.multiply(object.scale));
+}
+
+function setStaticVelvetUV(mesh: THREE.Mesh): void {
+  mesh.updateWorldMatrix(true, false);
+  const position = mesh.geometry.getAttribute('position');
+  const normal = mesh.geometry.getAttribute('normal');
+  const uv = mesh.geometry.getAttribute('uv');
+  const box = mesh.geometry instanceof THREE.BoxGeometry;
+  const point = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    point.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+    uv.setXY(i,
+      (box && normal.getX(i) !== 0 ? point.z : point.x) / VELVET_TILE.width,
+      (box && normal.getY(i) !== 0 ? point.z : point.y) / VELVET_TILE.height);
+  }
 }
 
 export function createTheaterStage(initialLook: Partial<StageLook> = {}): TheaterStage {
   const look: StageLook = { ...DEFAULT_LOOK, ...initialLook };
+  look.curtainOpen = Number.isFinite(look.curtainOpen)
+    ? THREE.MathUtils.clamp(look.curtainOpen, 0, 1) : DEFAULT_LOOK.curtainOpen;
   const group = new THREE.Group();
   group.name = 'theaterStage';
   const mats = makeMaterials();
-  const disposables: Array<{ dispose(): void }> = [];
-  const track = <T extends { dispose(): void }>(d: T): T => {
-    disposables.push(d);
-    return d;
-  };
 
-  // ---- 地板 + 台唇 ----
-  const floor = rbox(6.0, 0.12, 4.3, mats.wood, 0.02);
-  floor.position.set(0, -0.06, 0.45);
-  floor.castShadow = false;
-  group.add(floor);
-  const apronTrim = rbox(6.0, 0.05, 0.06, mats.gold, 0.01);
-  apronTrim.position.set(0, 0.005, 2.58);
-  group.add(apronTrim);
-  const floorBack = rbox(6.0, 0.12, 0.4, mats.wood, 0.02);
-  floorBack.position.set(0, -0.06, -1.5);
-  floorBack.castShadow = false;
-  group.add(floorBack);
-
-  // ---- 天幕 ----
-  const cyc = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 4.4), mats.cyc);
-  cyc.position.set(0, 2.0, -1.62);
-  group.add(cyc);
-
-  // ---- 台口壁柱 + 檐部 + 金拱 ----
-  const pilasterH = 3.62;
-  for (const side of [-1, 1]) {
-    const x = side * 2.86;
-    const shaft = rbox(0.5, pilasterH, 0.56, mats.plaster, 0.03);
-    shaft.position.set(x, pilasterH / 2, STAGE_BOUNDS.prosceniumZ);
-    group.add(shaft);
-    const base = rbox(0.62, 0.22, 0.66, mats.gold, 0.03);
-    base.position.set(x, 0.11, STAGE_BOUNDS.prosceniumZ);
-    group.add(base);
-    const capital = rbox(0.64, 0.2, 0.68, mats.gold, 0.03);
-    capital.position.set(x, pilasterH - 0.05, STAGE_BOUNDS.prosceniumZ);
-    group.add(capital);
-    const rosette = new THREE.Mesh(
-      new THREE.TorusGeometry(0.12, 0.032, 10, 20),
-      mats.goldBright,
-    );
-    rosette.position.set(x, pilasterH - 0.05, STAGE_BOUNDS.prosceniumZ + 0.35);
-    group.add(rosette);
-    const rosetteCore = new THREE.Mesh(
-      new THREE.SphereGeometry(0.06, 12, 10),
-      mats.goldBright,
-    );
-    rosetteCore.position.copy(rosette.position);
-    group.add(rosetteCore);
-    const flute = rbox(0.06, pilasterH - 0.5, 0.04, mats.gold, 0.01);
-    flute.position.set(x, pilasterH / 2, STAGE_BOUNDS.prosceniumZ + 0.29);
-    group.add(flute);
-  }
-  const entablature = rbox(6.4, 0.46, 0.66, mats.plaster, 0.04);
-  entablature.position.set(0, 3.85, STAGE_BOUNDS.prosceniumZ);
-  group.add(entablature);
-  const cornice = rbox(6.6, 0.1, 0.78, mats.gold, 0.02);
-  cornice.position.set(0, 4.12, STAGE_BOUNDS.prosceniumZ);
-  group.add(cornice);
-  const lintelTrim = rbox(5.24, 0.07, 0.1, mats.goldBright, 0.01);
-  lintelTrim.position.set(0, 3.52, STAGE_BOUNDS.prosceniumZ + 0.3);
-  group.add(lintelTrim);
-
-  const arch = new THREE.Mesh(
-    new THREE.TorusGeometry(2.6, 0.055, 12, 80, Math.PI),
-    mats.gold,
-  );
-  arch.scale.y = 0.16;
-  arch.position.set(0, 3.5, STAGE_BOUNDS.prosceniumZ + 0.31);
-  group.add(arch);
-  const keystone = new THREE.Mesh(
-    new THREE.SphereGeometry(0.11, 14, 12),
-    mats.goldBright,
-  );
-  keystone.scale.set(1, 1.3, 0.7);
-  keystone.position.set(0, 3.92, STAGE_BOUNDS.prosceniumZ + 0.33);
-  group.add(keystone);
-
-  for (const side of [-1, 1]) {
-    const innerTrim = rbox(0.05, 3.5, 0.08, mats.goldBright, 0.01);
-    innerTrim.position.set(side * 2.6, 1.75, STAGE_BOUNDS.prosceniumZ + 0.3);
-    group.add(innerTrim);
-  }
-
-  // ---- 大幕（对开）----
-  const curtains: CurtainPanel[] = [
-    makeCurtainPanel(-1, 0.4, mats.velvet),
-    makeCurtainPanel(1, 2.1, mats.velvet),
-  ];
-  for (const c of curtains) {
-    c.setOpen(look.curtainOpen);
-    group.add(c.mesh);
-    track(c.mesh.geometry);
-  }
-
-  // ---- 侧幕 legs + 檐幕 border ----
-  for (const side of [-1, 1]) {
-    for (const z of [0.7, -0.35]) {
-      const leg = makeCurtainPanel(side, z * 3, mats.velvetDark);
-      leg.setOpen(1);
-      leg.mesh.scale.set(0.34, 1, 1);
-      leg.mesh.position.set(side * 1.62, 0, z - CURTAIN_Z);
-      group.add(leg.mesh);
-      track(leg.mesh.geometry);
+  for (const block of STAGE_BLOCKS) {
+    if (block.kind !== 'floor' && block.kind !== 'cyc') {
+      group.add(createStageArchitecture(block, mats.architecture));
+      continue;
     }
+    const material = block.kind === 'floor' ? mats.wood : mats.cyc;
+    const geometry = new THREE.BoxGeometry(...block.size);
+    if (block.kind === 'floor') {
+      const position = geometry.getAttribute('position');
+      const normal = geometry.getAttribute('normal');
+      const uv = geometry.getAttribute('uv');
+      for (let i = 0; i < position.count; i++) {
+        const across = position.getX(i) + block.size[0] / 2;
+        const fromFront = block.size[2] / 2 - position.getZ(i);
+        const fromTop = position.getY(i) - block.size[1] / 2;
+        const side = normal.getX(i) !== 0;
+        uv.setXY(i,
+          (side ? fromFront : across) / WOOD_TILE.width,
+          (normal.getY(i) !== 0 ? fromFront : fromTop + (side ? 0 : fromFront)) / WOOD_TILE.depth);
+      }
+    }
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = block.name;
+    mesh.position.set(...block.center);
+    mesh.receiveShadow = true;
+    group.add(mesh);
   }
-  // ---- 垂花 swags ----
-  const swagCount = 5;
-  const swagSpan = 5.2 / swagCount;
-  for (let i = 0; i < swagCount; i++) {
-    const x0 = -2.6 + i * swagSpan;
-    const swag = makeSwag(
-      x0,
-      x0 + swagSpan,
-      3.34,
-      1.72,
-      mats.velvet,
-      mats.goldBright,
-    );
-    group.add(swag);
-  }
-  const valanceBar = rbox(5.3, 0.08, 0.1, mats.gold, 0.01);
-  valanceBar.position.set(0, 3.38, 1.72);
-  group.add(valanceBar);
 
-  // ---- 脚灯 ----
+  const curtains = [makeCurtainPanel(-1, 0.4, mats.velvet), makeCurtainPanel(1, 2.1, mats.velvet)];
+  for (const curtain of curtains) {
+    curtain.mesh.name = `main-curtain-${curtain.side}`;
+    curtain.setOpen(look.curtainOpen);
+    group.add(curtain.mesh);
+  }
+  for (const side of [-1, 1]) {
+    const panels = SIDE_CURTAINS.filter((layout) => Math.sign(layout.center[0]) === side).map((layout) => {
+      const leg = makeCurtainPanel(side, layout.center[2] * 3, mats.velvetDark, 8, 18, false);
+      fitBounds(leg.mesh, layout.center, layout.size);
+      setStaticVelvetUV(leg.mesh);
+      leg.mesh.updateMatrix();
+      return leg.mesh.geometry.applyMatrix4(leg.mesh.matrix);
+    });
+    const geometry = mergeGeometries(panels, true)!;
+    panels.forEach((panel) => panel.dispose());
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    const legs = new THREE.Mesh(geometry, mats.velvetDark);
+    legs.name = side < 0 ? 'side-curtains-left' : 'side-curtains-right';
+    legs.receiveShadow = true;
+    group.add(legs);
+  }
+
+  const valance = new THREE.Group();
+  valance.name = 'valance';
+  const swags = new THREE.Group();
+  swags.name = 'valance-swags';
+  const valanceWidth = 7.4 * WU_PER_U;
+  const swagSpan = valanceWidth / 5;
+  const clothParts: THREE.BufferGeometry[] = [];
+  const trimParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 5; i++) {
+    const x0 = -valanceWidth / 2 + i * swagSpan;
+    const swag = makeSwag(x0, x0 + swagSpan, 0, 0, mats.velvet, mats.goldBright);
+    clothParts.push((swag.children[0] as THREE.Mesh).geometry);
+    trimParts.push((swag.children[1] as THREE.Mesh).geometry);
+  }
+  const cloth = new THREE.Mesh(mergeGeometries(clothParts, true)!, mats.velvet);
+  cloth.name = 'valance-cloth';
+  cloth.receiveShadow = true;
+  const trim = new THREE.Mesh(mergeGeometries(trimParts, true)!, mats.goldBright);
+  trim.name = 'valance-trim';
+  for (const geometry of [...clothParts, ...trimParts]) geometry.dispose();
+  for (const mesh of [cloth, trim]) {
+    mesh.geometry.computeBoundingBox();
+    mesh.geometry.computeBoundingSphere();
+  }
+  swags.add(cloth, trim);
+  fitBounds(swags, [0, 5.3 * WU_PER_U, 1.3 * WU_PER_U], [valanceWidth, 0.4 * WU_PER_U, 0.2 * WU_PER_U]);
+  setStaticVelvetUV(cloth);
+  // Seal at the cloth edge, not the protruding trim bounds, to avoid a light slit.
+  const swagTop = swags.position.y;
+  const headerHeight = CURTAIN_LAYOUT.top - swagTop;
+  const header = new THREE.Mesh(new THREE.BoxGeometry(valanceWidth, headerHeight, 0.08 * WU_PER_U), mats.velvet);
+  header.name = 'valance-header';
+  header.position.set(0, swagTop + headerHeight / 2, 1.3 * WU_PER_U);
+  setStaticVelvetUV(header);
+  header.receiveShadow = true;
+  valance.add(swags, header);
+  group.add(valance);
+
   const glowTex = canvasTexture(64, 64, (ctx, w, h) => {
     const g = ctx.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w / 2);
     g.addColorStop(0, 'rgba(255, 226, 170, 0.9)');
@@ -532,36 +485,58 @@ export function createTheaterStage(initialLook: Partial<StageLook> = {}): Theate
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
   });
-  const footlights: Array<{ lens: THREE.Mesh; halo: THREE.Sprite | null }> = [];
-  const footCount = 12;
-  for (let i = 0; i < footCount; i++) {
-    const x = THREE.MathUtils.lerp(-2.5, 2.5, i / (footCount - 1));
-    const fl = makeFootlight(x, 2.4, mats.gold, glowTex);
-    group.add(fl.group);
-    footlights.push(fl);
-  }
+  const haloUniforms = THREE.UniformsUtils.clone(THREE.ShaderLib.sprite.uniforms);
+  haloUniforms.diffuse.value.set(STAGE_PALETTE.footlight);
+  haloUniforms.opacity.value = 0.5;
+  haloUniforms.map.value = glowTex;
+  const footShared: FootlightResources = {
+    housing: new THREE.CylinderGeometry(0.05, 0.062, 0.06, 12),
+    lens: new THREE.SphereGeometry(0.038, 12, 10),
+    lensMaterial: new THREE.MeshStandardMaterial({
+      color: STAGE_PALETTE.footlight,
+      emissive: new THREE.Color(STAGE_PALETTE.footlight),
+      emissiveIntensity: 2.2,
+      roughness: 0.4,
+      toneMapped: false,
+    }),
+    halo: glowTex ? {
+      geometry: new THREE.PlaneGeometry(1, 1),
+      material: new THREE.ShaderMaterial({
+        uniforms: haloUniforms,
+        defines: { USE_MAP: '', MAP_UV: 'uv' },
+        vertexShader: `
+          #include <common>
+          #include <uv_pars_vertex>
+          #include <fog_pars_vertex>
+          #include <logdepthbuf_pars_vertex>
+          #include <clipping_planes_pars_vertex>
+          void main() {
+            #include <uv_vertex>
+            mat4 billboardMatrix = modelViewMatrix * instanceMatrix;
+            vec4 mvPosition = billboardMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+            vec2 size = vec2(length(billboardMatrix[0].xyz), length(billboardMatrix[1].xyz));
+            mvPosition.xy += position.xy * size;
+            gl_Position = projectionMatrix * mvPosition;
+            #include <logdepthbuf_vertex>
+            #include <clipping_planes_vertex>
+            #include <fog_vertex>
+          }`,
+        fragmentShader: THREE.ShaderLib.sprite.fragmentShader,
+        transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: true,
+      }),
+    } : null,
+  };
+  group.add(makeFootlightBank(-1, mats.gold, footShared), makeFootlightBank(1, mats.gold, footShared));
   const footLightA = new THREE.PointLight(STAGE_PALETTE.footlight, 4, 4.5, 2);
+  footLightA.name = 'footlight-fill-left';
   footLightA.position.set(-1.6, 0.18, 2.2);
   const footLightB = new THREE.PointLight(STAGE_PALETTE.footlight, 4, 4.5, 2);
+  footLightB.name = 'footlight-fill-right';
   footLightB.position.set(1.6, 0.18, 2.2);
   group.add(footLightA, footLightB);
 
-  // ---- gel 染光 ----
-  const gelRed = new THREE.PointLight(STAGE_PALETTE.gelRed, 5, 5, 2);
-  gelRed.position.set(-2.3, 1.7, 0.4);
-  const gelAmber = new THREE.PointLight(STAGE_PALETTE.gelAmber, 4, 5, 2);
-  gelAmber.position.set(2.3, 1.9, 0.2);
-  group.add(gelRed, gelAmber);
-
-  // ---- 追光 ----
-  const spot = new THREE.SpotLight(
-    STAGE_PALETTE.spot,
-    look.spotIntensity,
-    0,
-    0.36,
-    0.7,
-    1.5,
-  );
+  const spot = new THREE.SpotLight(STAGE_PALETTE.spot, look.spotIntensity, 0, 0.36, 0.7, 1.5);
+  spot.name = 'stage-spot';
   spot.position.set(0, 4.5, 2.9);
   spot.castShadow = true;
   spot.shadow.mapSize.set(1024, 1024);
@@ -570,125 +545,179 @@ export function createTheaterStage(initialLook: Partial<StageLook> = {}): Theate
   spot.shadow.bias = -0.0008;
   spot.shadow.normalBias = 0.02;
   const spotTarget = new THREE.Object3D();
+  spotTarget.name = 'stage-spot-target';
   spotTarget.position.set(0, 0.9, 0);
-  group.add(spotTarget);
   spot.target = spotTarget;
-  group.add(spot);
+  group.add(spot, spotTarget);
 
-  // ---- 体积光锥 ----
-  const spotDir = new THREE.Vector3()
-    .subVectors(spotTarget.position, spot.position)
-    .normalize();
-  const coneHeight = spot.position.distanceTo(spotTarget.position) + 0.6;
+  // A perpendicular circular cap would not coincide with the floor.
+  const segments = 64;
+  const conePos = new Float32Array((segments + 1) * 3);
+  const coneIndices: number[] = [];
+  for (let i = 0; i < segments; i++) coneIndices.push(0, i + 1, (i + 1) % segments + 1);
+  const coneGeo = new THREE.BufferGeometry();
+  coneGeo.setAttribute('position', new THREE.BufferAttribute(conePos, 3).setUsage(THREE.DynamicDrawUsage));
+  coneGeo.setIndex(coneIndices);
   const godRayMat = new THREE.MeshBasicMaterial({
-    color: STAGE_PALETTE.spot,
-    transparent: true,
-    opacity: look.godRay,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-    fog: false,
+    color: STAGE_PALETTE.spot, transparent: true, opacity: look.godRay,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    // Additive blending needs no separate front/back sorting passes.
+    forceSinglePass: true, toneMapped: false, fog: false,
   });
-  const godRay = new THREE.Mesh(
-    new THREE.ConeGeometry(1.75, coneHeight, 40, 1, true),
-    godRayMat,
-  );
-  const godRayCoreMat = godRayMat.clone();
-  godRayCoreMat.opacity = look.godRay * 1.3;
-  const godRayCore = new THREE.Mesh(
-    new THREE.ConeGeometry(0.95, coneHeight, 32, 1, true),
-    godRayCoreMat,
-  );
-  const orient = new THREE.Quaternion().setFromUnitVectors(
-    new THREE.Vector3(0, 1, 0),
-    spotDir.clone().negate(),
-  );
-  const coneCenter = spot.position
-    .clone()
-    .addScaledVector(spotDir, coneHeight * 0.5 - 0.3);
-  for (const cone of [godRay, godRayCore]) {
-    cone.quaternion.copy(orient);
-    cone.position.copy(coneCenter);
-    cone.renderOrder = 3;
-    group.add(cone);
-  }
+  const godRay = new THREE.Mesh(coneGeo, godRayMat);
+  godRay.name = 'god-ray';
+  godRay.renderOrder = 3;
+  group.add(godRay);
 
-  // ---- 尘埃 ----
+  const floorBlock = STAGE_BLOCKS.find((block) => block.kind === 'floor')!;
+  const footprintMat = new THREE.ShaderMaterial({
+    uniforms: {
+      color: { value: new THREE.Color(STAGE_PALETTE.spot) },
+      opacity: { value: 0.06 },
+      floorBounds: { value: new THREE.Vector4(
+        floorBlock.center[0] - floorBlock.size[0] / 2,
+        floorBlock.center[0] + floorBlock.size[0] / 2,
+        STAGE_BOUNDS.backZ, STAGE_BOUNDS.frontZ,
+      ) },
+    },
+    vertexShader: `
+      varying vec2 vDisc;
+      varying vec2 vFloor;
+      void main() {
+        vDisc = position.xy;
+        vFloor = (modelMatrix * vec4(position, 1.0)).xz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 color;
+      uniform float opacity;
+      uniform vec4 floorBounds;
+      varying vec2 vDisc;
+      varying vec2 vFloor;
+      void main() {
+        if (vFloor.x < floorBounds.x || vFloor.x > floorBounds.y || vFloor.y < floorBounds.z || vFloor.y > floorBounds.w) discard;
+        float falloff = pow(max(0.0, 1.0 - dot(vDisc, vDisc)), 3.0);
+        gl_FragColor = vec4(color, opacity * falloff);
+      }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    toneMapped: false,
+  });
+  const footprint = new THREE.Mesh(new THREE.CircleGeometry(1, segments), footprintMat);
+  footprint.name = 'spot-footprint';
+  footprint.renderOrder = 2;
+  group.add(footprint);
+
   const dustCount = 240;
   const dustPos = new Float32Array(dustCount * 3);
   const dustSeed = new Float32Array(dustCount * 3);
-  const dustAxis = spotDir.clone();
-  const dustU = new THREE.Vector3(1, 0, 0)
-    .cross(dustAxis)
-    .normalize();
-  const dustV = new THREE.Vector3().crossVectors(dustAxis, dustU).normalize();
   for (let i = 0; i < dustCount; i++) {
     dustSeed[i * 3] = Math.random();
     dustSeed[i * 3 + 1] = Math.random() * Math.PI * 2;
     dustSeed[i * 3 + 2] = 0.3 + Math.random() * 0.7;
   }
   const dustGeo = new THREE.BufferGeometry();
-  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3).setUsage(THREE.DynamicDrawUsage));
   const dustMat = new THREE.PointsMaterial({
-    color: '#ffe9c8',
-    size: 0.028,
-    transparent: true,
-    opacity: 0.55 * look.dust,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    sizeAttenuation: true,
-    toneMapped: false,
+    color: '#ffe9c8', size: 0.028, transparent: true, opacity: 0.55 * look.dust,
+    blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true, toneMapped: false,
   });
   const dust = new THREE.Points(dustGeo, dustMat);
-  dust.frustumCulled = false;
+  dust.name = 'spot-dust';
   dust.renderOrder = 4;
   group.add(dust);
 
+  let intersection: ReturnType<typeof spotFootprint> = null;
+  const minorDirection = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const basis = new THREE.Matrix4();
   const tmpVec = new THREE.Vector3();
+  const previous = new Float64Array(7).fill(NaN);
+  function syncSpotGeometry(): void {
+    const p = spot.position;
+    const t = spot.target.position;
+    if (Object.is(previous[0], p.x) && Object.is(previous[1], p.y) && Object.is(previous[2], p.z)
+      && Object.is(previous[3], t.x) && Object.is(previous[4], t.y) && Object.is(previous[5], t.z)
+      && Object.is(previous[6], spot.angle)) return;
+    previous.set([p.x, p.y, p.z, t.x, t.y, t.z, spot.angle]);
+    intersection = previous.every(Number.isFinite) && p.distanceToSquared(t) > 1e-12
+      ? spotFootprint(p, t, spot.angle, STAGE_BOUNDS.floorY) : null;
+    if (!intersection) return;
+    const { center, majorDirection, majorRadius, minorRadius } = intersection;
+    if (![center.x, center.z, majorRadius, minorRadius].every(Number.isFinite)) {
+      intersection = null;
+      return;
+    }
+    minorDirection.set(majorDirection.z, 0, -majorDirection.x);
+    footprint.position.copy(center);
+    footprint.scale.set(majorRadius, minorRadius, 1);
+    footprint.quaternion.setFromRotationMatrix(basis.makeBasis(majorDirection, minorDirection, up));
+    conePos[0] = p.x;
+    conePos[1] = p.y;
+    conePos[2] = p.z;
+    for (let i = 0; i < segments; i++) {
+      const angle = i / segments * Math.PI * 2;
+      tmpVec.copy(center)
+        .addScaledVector(majorDirection, Math.cos(angle) * majorRadius)
+        .addScaledVector(minorDirection, Math.sin(angle) * minorRadius);
+      conePos[(i + 1) * 3] = tmpVec.x;
+      conePos[(i + 1) * 3 + 1] = STAGE_BOUNDS.floorY;
+      conePos[(i + 1) * 3 + 2] = tmpVec.z;
+    }
+    coneGeo.attributes.position.needsUpdate = true;
+    coneGeo.computeBoundingBox();
+    coneGeo.computeBoundingSphere();
+  }
+
   function updateDust(elapsed: number): void {
+    if (!intersection) return;
+    const { center, majorDirection, majorRadius, minorRadius } = intersection;
     for (let i = 0; i < dustCount; i++) {
-      const t0 = dustSeed[i * 3];
-      const ang0 = dustSeed[i * 3 + 1];
       const rad = dustSeed[i * 3 + 2];
-      const t = (t0 + elapsed * 0.018 * (0.5 + rad)) % 1;
-      const ang = ang0 + elapsed * 0.12 * rad;
-      const radius = 1.7 * t * rad;
-      tmpVec
-        .copy(spot.position)
-        .addScaledVector(dustAxis, t * coneHeight)
-        .addScaledVector(dustU, Math.cos(ang) * radius)
-        .addScaledVector(dustV, Math.sin(ang) * radius);
+      const cycle = dustSeed[i * 3] + elapsed * 0.018 * (0.5 + rad);
+      const t = 0.04 + 0.94 * ((cycle % 1 + 1) % 1);
+      const angle = dustSeed[i * 3 + 1] + elapsed * 0.12 * rad;
+      // The ellipse-to-apex segment stays inside the cone; t<1 excludes the floor.
+      tmpVec.copy(center)
+        .addScaledVector(majorDirection, Math.cos(angle) * majorRadius * rad)
+        .addScaledVector(minorDirection, Math.sin(angle) * minorRadius * rad)
+        .lerp(spot.position, 1 - t);
       dustPos[i * 3] = tmpVec.x;
       dustPos[i * 3 + 1] = tmpVec.y;
       dustPos[i * 3 + 2] = tmpVec.z;
     }
     dustGeo.attributes.position.needsUpdate = true;
+    dustGeo.computeBoundingBox();
+    dustGeo.computeBoundingSphere();
   }
-  updateDust(0);
+
+  function applySpotLook(flicker = 1): void {
+    spot.intensity = look.spotIntensity * flicker;
+    const power = THREE.MathUtils.clamp(spot.intensity / DEFAULT_LOOK.spotIntensity, 0, 2);
+    godRayMat.opacity = look.godRay * power;
+    footprintMat.uniforms.opacity.value = 0.06 * power;
+    const lit = intersection !== null && power > 0;
+    godRay.visible = lit && look.godRay > 0;
+    footprint.visible = lit;
+    dust.visible = lit && look.dust > 0.01;
+  }
 
   function applyLook(): void {
-    spot.intensity = look.spotIntensity;
-    godRayMat.opacity = look.godRay;
-    godRayCoreMat.opacity = look.godRay * 1.3;
+    applySpotLook();
     dustMat.opacity = 0.55 * look.dust;
-    dust.visible = look.dust > 0.01;
-    const foot = look.footlight;
-    footLightA.intensity = 4 * foot;
-    footLightB.intensity = 4 * foot;
-    for (const fl of footlights) {
-      const m = fl.lens.material as THREE.MeshStandardMaterial;
-      m.emissiveIntensity = 2.2 * foot;
-      if (fl.halo) (fl.halo.material as THREE.SpriteMaterial).opacity = 0.5 * foot;
-    }
+    footLightA.intensity = 4 * look.footlight;
+    footLightB.intensity = 4 * look.footlight;
+    footShared.lensMaterial.emissiveIntensity = 2.2 * look.footlight;
+    if (footShared.halo) footShared.halo.material.uniforms.opacity.value = 0.5 * look.footlight;
   }
+  syncSpotGeometry();
+  updateDust(0);
   applyLook();
 
   const setCurtain = (open: number) => {
-    look.curtainOpen = THREE.MathUtils.clamp(open, 0, 1);
-    for (const c of curtains) c.setOpen(look.curtainOpen);
+    look.curtainOpen = Number.isFinite(open) ? THREE.MathUtils.clamp(open, 0, 1) : DEFAULT_LOOK.curtainOpen;
+    for (const curtain of curtains) curtain.setOpen(look.curtainOpen);
   };
-
   const setLook = (patch: Partial<StageLook>) => {
     if (patch.curtainOpen !== undefined) setCurtain(patch.curtainOpen);
     if (patch.spotIntensity !== undefined) look.spotIntensity = patch.spotIntensity;
@@ -697,41 +726,41 @@ export function createTheaterStage(initialLook: Partial<StageLook> = {}): Theate
     if (patch.footlight !== undefined) look.footlight = patch.footlight;
     applyLook();
   };
-
+  let lastElapsed = 0;
   const update = (dt: number, elapsed: number) => {
-    if (!Number.isFinite(dt) || dt <= 0) return;
-    updateDust(elapsed);
-    const flicker = 1 + Math.sin(elapsed * 2.1) * 0.015 + Math.sin(elapsed * 5.3) * 0.01;
-    spot.intensity = look.spotIntensity * flicker;
-    godRayMat.opacity = look.godRay * flicker;
-    godRayCoreMat.opacity = look.godRay * 1.3 * flicker;
+    syncSpotGeometry();
+    if (Number.isFinite(dt) && dt > 0 && Number.isFinite(elapsed)) lastElapsed = elapsed;
+    updateDust(lastElapsed);
+    const flicker = 1 + Math.sin(lastElapsed * 2.1) * 0.015 + Math.sin(lastElapsed * 5.3) * 0.01;
+    applySpotLook(flicker);
   };
 
+  let disposed = false;
   const dispose = () => {
-    group.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
+    if (disposed) return;
+    disposed = true;
+    const resources = new Set<{ dispose(): void }>([spot, footLightA, footLightB]);
+    const materials = new Set<THREE.Material>(Object.values(mats));
+    group.traverse((object) => {
+      if (object instanceof THREE.InstancedMesh) resources.add(object);
+      const renderable = object as THREE.Mesh | THREE.Points;
+      if (renderable.geometry) resources.add(renderable.geometry);
+      if (Array.isArray(renderable.material)) renderable.material.forEach((m) => materials.add(m));
+      else if (renderable.material) materials.add(renderable.material);
     });
-    for (const d of disposables) d.dispose();
-    for (const m of Object.values(mats)) {
-      const mat = m as THREE.Material & { map?: THREE.Texture | null };
-      if (mat.map) mat.map.dispose();
-      mat.dispose();
+    for (const material of materials) {
+      resources.add(material);
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) resources.add(value);
+      }
+      if (material instanceof THREE.ShaderMaterial) {
+        for (const uniform of Object.values(material.uniforms)) {
+          if (uniform.value instanceof THREE.Texture) resources.add(uniform.value);
+        }
+      }
     }
-    godRayMat.dispose();
-    godRayCoreMat.dispose();
-    dustMat.dispose();
-    if (glowTex) glowTex.dispose();
+    for (const resource of resources) resource.dispose();
   };
 
-  return {
-    group,
-    spot,
-    look,
-    bounds: STAGE_BOUNDS,
-    setCurtain,
-    setLook,
-    update,
-    dispose,
-  };
+  return { group, spot, look, bounds: STAGE_BOUNDS, setCurtain, setLook, update, dispose };
 }

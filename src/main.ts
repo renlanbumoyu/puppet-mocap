@@ -4,11 +4,16 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   INPUT_MODE_LABELS,
   parseInputMode,
+  isPracticeMode,
   type InputMode,
 } from './debug/InputMode';
 import { ManualInput } from './debug/ManualInput';
 import { ManualPoseInput } from './debug/ManualPoseInput';
 import { TuningPanel } from './debug/TuningPanel';
+import { PracticeKeyboard, isTypingTarget } from './debug/PracticeKeyboard';
+import { FingerPanel } from './debug/FingerPanel';
+import { FingerController, followPalmX, PALM_CONTROL } from './input/FingerController';
+import { JumpLocomotion } from './locomotion/JumpLocomotion';
 import {
   GestureRecognizer,
   type GestureResult,
@@ -38,6 +43,8 @@ import { StringSet } from './secondary/StringSet';
 import { createTheaterStage } from './scene/TheaterStage';
 import { StagePanel } from './debug/StagePanel';
 import { TheaterAudio } from './scene/TheaterAudio';
+import { frameStageCamera, framePracticeCamera, STAGE_ASPECTS, type StageAspect, type StageView } from './scene/StageCamera';
+import { STAGE_POSES, type StagePose } from './scene/StageLayout';
 
 type StatusState = 'ok' | 'warn' | 'err';
 
@@ -69,6 +76,11 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.info.autoReset = false;
+renderer.domElement.style.position = 'absolute';
+renderer.domElement.style.left = '50%';
+renderer.domElement.style.top = '50%';
+renderer.domElement.style.transform = 'translate(-50%, -50%)';
 appEl.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -87,26 +99,24 @@ if (bgContext) {
   bgTexture.colorSpace = THREE.SRGBColorSpace;
   scene.background = bgTexture;
 }
-scene.fog = new THREE.Fog(0x0a0705, 12, 30);
+scene.fog = new THREE.Fog(0x0a0705, 30, 70);
 
 const camera = new THREE.PerspectiveCamera(
-  38,
+  50,
   window.innerWidth / window.innerHeight,
   0.05,
-  60,
+  120,
 );
-const HOME_POSITION = new THREE.Vector3(0, 1.95, 9.8);
-const HOME_TARGET = new THREE.Vector3(0, 1.75, 0);
-camera.position.copy(HOME_POSITION);
-
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.copy(HOME_TARGET);
 controls.enableDamping = true;
 controls.dampingFactor = 0.065;
-controls.minDistance = 1.2;
-controls.maxDistance = 14;
-controls.maxPolarAngle = Math.PI * 0.49;
-controls.update();
+controls.minDistance = 6;
+controls.maxDistance = 80;
+controls.minPolarAngle = Math.PI * 0.2;
+controls.maxPolarAngle = Math.PI * 0.5;
+controls.minAzimuthAngle = -Math.PI / 3;
+controls.maxAzimuthAngle = Math.PI / 3;
+controls.enablePan = false;
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -117,15 +127,17 @@ const hemi = new THREE.HemisphereLight(0xffe2c0, 0x2c1e16, 0.5);
 scene.add(hemi);
 
 const keyLight = new THREE.DirectionalLight(0xffd9a8, 2.2);
-keyLight.position.set(2.6, 3.6, 2.6);
+keyLight.position.set(6, 12, 8);
+keyLight.target.position.set(0, 3, -1);
+scene.add(keyLight.target);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
 keyLight.shadow.camera.near = 0.5;
-keyLight.shadow.camera.far = 9;
-keyLight.shadow.camera.left = -2.4;
-keyLight.shadow.camera.right = 2.4;
-keyLight.shadow.camera.top = 2.8;
-keyLight.shadow.camera.bottom = -1.2;
+keyLight.shadow.camera.far = 40;
+keyLight.shadow.camera.left = -11;
+keyLight.shadow.camera.right = 11;
+keyLight.shadow.camera.top = 10;
+keyLight.shadow.camera.bottom = -10;
 keyLight.shadow.bias = -0.0006;
 keyLight.shadow.normalBias = 0.02;
 scene.add(keyLight);
@@ -186,6 +198,18 @@ springs.setEnabled(true);
 setSuspension(puppet.root);
 
 const params = new URLSearchParams(window.location.search);
+let mode = parseInputMode(params.get('input'));
+document.body.classList.toggle('practice', isPracticeMode(mode));
+const fingerController = new FingerController();
+const practiceKeyboard = new PracticeKeyboard();
+const jumpLocomotion = new JumpLocomotion(puppet.root);
+let fingerPanel: FingerPanel | null = null;
+let practiceSeconds = 0;
+let practiceAxis = 0;
+let practiceHeld = true;
+let discardPracticeDelta = true;
+const practiceRotation = new THREE.Quaternion();
+const practiceAxisZ = new THREE.Vector3(0, 0, 1);
 const recognizer = new GestureRecognizer();
 const locomotion = new Locomotion(puppet.root);
 const rootMotion = new RootMotion(puppet.root);
@@ -201,21 +225,48 @@ const strings = new StringSet(puppet, controlBar);
 scene.add(strings.group);
 strings.setResolution(window.innerWidth, window.innerHeight);
 
-let followPuppet = false;
+let stageView: StageView = params.get('view') === 'game' || isPracticeMode(mode) ? 'game' : 'panorama';
+let stageAspect: StageAspect = 'window';
+let stagePose: StagePose = 'live';
+
+function setStageView(view: StageView): void {
+  controls.autoRotate = false;
+  controls.enableDamping = false;
+  controls.update();
+  stageView = view;
+  if (isPracticeMode(mode)) framePracticeCamera(camera, controls.target);
+  else frameStageCamera(camera, controls.target, view, puppet.root.position);
+  controls.enabled = !isPracticeMode(mode) && view === 'panorama';
+  controls.enableDamping = true;
+  controls.update();
+}
+
+function resizeStage(): void {
+  const practiceHeight = isPracticeMode(mode) ? mustElement('practice').getBoundingClientRect().height : 0;
+  const availableHeight = Math.max(120, window.innerHeight - practiceHeight);
+  const aspect = isPracticeMode(mode) ? window.innerWidth / availableHeight
+    : STAGE_ASPECTS[stageAspect].value ?? window.innerWidth / window.innerHeight;
+  const width = Math.min(window.innerWidth, availableHeight * aspect);
+  const height = width / aspect;
+  camera.aspect = aspect;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(width, height);
+  strings.setResolution(width, height);
+  setStageView(stageView);
+}
+
+setStageView(stageView);
 const stagePanel = new StagePanel({
   container: stagePanelEl,
   stage,
   renderer,
   controls,
-  camera,
-  home: { position: HOME_POSITION, target: HOME_TARGET },
-  isFollow: () => followPuppet,
-  setFollow: (follow) => {
-    followPuppet = follow;
-    if (!follow) {
-      controls.target.copy(HOME_TARGET);
-    }
-  },
+  getView: () => stageView,
+  setView: setStageView,
+  getAspect: () => stageAspect,
+  setAspect: (aspect) => { stageAspect = aspect; resizeStage(); },
+  getPose: () => stagePose,
+  setPose: setStagePose,
   onClean: () => setClean(true),
 });
 
@@ -254,7 +305,6 @@ manualPose.refresh(recognizer.settings);
 const noIntent = createGestureIntent('none');
 const emptyFrame: MocapFrame = { pose: null, leftHand: null, rightHand: null };
 
-let mode = parseInputMode(params.get('input'));
 let lastGesture: GestureResult | null = null;
 let tuningPanel: TuningPanel | null = null;
 
@@ -318,20 +368,46 @@ function restoreRestPose(): void {
 }
 
 function resetPose(): void {
+  stagePose = 'live';
+  stagePanel.refresh();
   manualInput.clear();
   manualPose.clear(recognizer.settings);
   tuningPanel?.setPose('neutral');
   recognizer.reset();
   lastGesture = null;
   locomotion.reset();
+  practiceKeyboard.clear();
+  fingerController.suspend();
+  jumpLocomotion.reset();
+  practiceSeconds = 0;
+  practiceAxis = 0;
+  practiceHeld = true;
   driver.reset();
   restoreRestPose();
+  if (isPracticeMode(mode)) applyPracticePose();
   springs.reset();
   rootMotion.reset();
   legSpring.reset();
   controlBar.reset(puppet.root.position);
   strings.reset();
-  flashStatus('已重置 · T-pose', 'ok');
+  flashStatus(isPracticeMode(mode) ? '已归位 · 输入重新准备' : '已重置 · T-pose', 'ok');
+  updateHud();
+}
+
+function setStagePose(pose: StagePose): void {
+  resetPose();
+  stagePose = pose;
+  const position = STAGE_POSES[pose].position;
+  if (position) {
+    puppet.root.position.set(position[0], position[1], position[2]);
+    puppet.root.updateMatrixWorld(true);
+    rootMotion.reset();
+    controlBar.reset(puppet.root.position);
+    strings.reset();
+    flashStatus(`M0 静态摆位 · ${STAGE_POSES[pose].label} · 输入暂不驱动`, 'warn');
+  }
+  if (stageView === 'game') setStageView(stageView);
+  stagePanel.refresh();
   updateHud();
 }
 
@@ -353,8 +429,9 @@ const source = new MocapSource({
   hands: true,
   complexity: 'lite',
   onReady: () => {
-    if (mode !== 'camera') return;
-    connection = { text: '摄像头已连接 · 木偶跟随中', state: 'ok' };
+    if (mode !== 'camera' && mode !== 'finger-camera') return;
+    connection = { text: mode === 'finger-camera' ? '摄像头已连接 · 手掌横移直接控制' : '摄像头已连接 · 木偶跟随中', state: 'ok' };
+    refreshPracticePanel();
     overlayEl.classList.add('hidden');
     if (!paused) applyConnectionStatus();
   },
@@ -362,11 +439,18 @@ const source = new MocapSource({
     if (total > 0) {
       const pct = Math.min(100, Math.round((loaded / total) * 100));
       bootEl.textContent = `加载模型 ${pct}% · 等待摄像头`;
+      if (mode === 'finger-camera') {
+        connection = { text: bootEl.textContent, state: 'warn' };
+        refreshPracticePanel();
+      }
     }
   },
   onError: (message) => {
-    if (mode !== 'camera') return;
-    connection = { text: `${message} · 保持 T-pose`, state: 'err' };
+    if (mode !== 'camera' && mode !== 'finger-camera') return;
+    fingerController.suspend();
+    jumpLocomotion.hold();
+    connection = { text: message, state: 'err' };
+    refreshPracticePanel();
     overlayEl.classList.add('hidden');
     if (!paused) applyConnectionStatus();
     console.warn(message);
@@ -375,6 +459,19 @@ const source = new MocapSource({
 
 function applyMode(next: InputMode): void {
   mode = next;
+  document.body.classList.toggle('practice', isPracticeMode(mode));
+  setClean(false);
+  paused = isPracticeMode(mode) && document.hidden;
+  driver.setEnabled(!paused);
+  fingerController.reset();
+  practiceKeyboard.setEnabled(mode === 'finger-keyboard' && !paused);
+  source.setHandsOnly(mode === 'finger-camera');
+  controlBar.setFollowBounds(isPracticeMode(mode) ? { x: 0.35, y: 0.01, z: 0.04 } : null);
+  discardPracticeDelta = true;
+  if (mode !== 'camera' && mode !== 'finger-camera') source.stop();
+  legSpring.setEnabled(springs.isEnabled && (isPracticeMode(mode) || !legsOn));
+  resetPose();
+  resizeStage();
   manualInput.setEnabled(mode === 'manual-intent');
   if (mode !== 'manual-intent') manualInput.clear();
   recognizer.reset();
@@ -391,6 +488,12 @@ function applyMode(next: InputMode): void {
       overlayEl.classList.remove('hidden');
       source.start();
     }
+  } else if (mode === 'finger-camera') {
+    connection = { text: source.isReady ? '摄像头已连接 · 手掌横移直接控制' : '开启摄像头后就能看到手部骨架；手掌左右移动，木偶直接跟随。', state: 'ok' };
+    overlayEl.classList.add('hidden');
+  } else if (mode === 'finger-keyboard') {
+    connection = { text: '键盘横移 · A/D 或方向键 · Esc 暂停 · 不跳跃', state: 'ok' };
+    overlayEl.classList.add('hidden');
   } else if (mode === 'manual-intent') {
     connection = { text: '手动意图测试 · 方向键控制', state: 'ok' };
     overlayEl.classList.add('hidden');
@@ -400,6 +503,8 @@ function applyMode(next: InputMode): void {
   }
 
   if (!paused) applyConnectionStatus();
+  else applyStatus('已暂停 · Esc 继续', 'warn');
+  refreshPracticePanel();
   updateHud();
 }
 
@@ -411,7 +516,7 @@ function selectManualPose(name: SyntheticPoseName): void {
 }
 
 function cycleMode(): void {
-  const order: InputMode[] = ['camera', 'manual-intent', 'manual-pose'];
+  const order: InputMode[] = ['finger-camera', 'finger-keyboard', 'camera', 'manual-intent', 'manual-pose'];
   applyMode(order[(order.indexOf(mode) + 1) % order.length]);
 }
 
@@ -472,9 +577,10 @@ function soleClearance(): number {
 }
 
 function updateHud(): void {
+  refreshPracticePanel();
   const info = renderer.info.render;
   const stats = validation.stats;
-  const motion = locomotion.state;
+  const motion = isPracticeMode(mode) ? jumpLocomotion.state : locomotion.state;
   const legSnap = legSpring.debugSnapshot();
   const sole = soleClearance();
   const barSnap = controlBar.debugSnapshot();
@@ -504,7 +610,7 @@ function updateHud(): void {
   const lines = [
     `骨骼 <b>${stats.bones}</b> · 必需 <b>18</b> · 可选 <b>${stats.bones - 18}</b>`,
     `木偶 <b>${stats.triangles.toLocaleString()}</b> 三角形 · <b>${stats.drawCalls}</b> draw · <b>${stats.materials}</b> 材质`,
-    `模式 <b>${INPUT_MODE_LABELS[mode]}</b>${pose} · 根 x <b>${motion.x.toFixed(2)}</b> · y <b>${motion.y.toFixed(2)}</b> · 意图 <b>${gestureActive}</b>`,
+    `模式 <b>${INPUT_MODE_LABELS[mode]}</b>${pose} · M0 <b>${STAGE_POSES[stagePose].label}</b> · 根 x <b>${motion.x.toFixed(2)}</b> · y <b>${motion.y.toFixed(2)}</b> · 意图 <b>${gestureActive}</b>`,
     `手势 候选 <b>${candidate}</b> · 分 ${scores}`,
     `门 <b>${gates}</b> · 计时 ${timers}`,
     `根速度 <b>${rootMotion.velocity.x.toFixed(2)}</b> / <b>${rootMotion.velocity.y.toFixed(2)}</b> · 加速度 <b>${rootMotion.acceleration.x.toFixed(2)}</b> / <b>${rootMotion.acceleration.y.toFixed(2)}</b>`,
@@ -527,10 +633,88 @@ function updateHud(): void {
   statsEl.innerHTML = lines.join('<br>');
 }
 
+function refreshPracticePanel(): void {
+  if (!fingerPanel || !isPracticeMode(mode)) return;
+  fingerPanel.update({
+    mode, finger: fingerController.state, ready: source.isReady, paused,
+    connection: connection.text, position: puppet.root.position.x,
+  });
+}
+
+function setPaused(value: boolean): void {
+  if (!value && isPracticeMode(mode) && document.hidden) return;
+  paused = value;
+  discardPracticeDelta = true;
+  driver.setEnabled(!paused);
+  practiceKeyboard.setEnabled(mode === 'finger-keyboard' && !paused);
+  fingerController.suspend();
+  jumpLocomotion.hold();
+  practiceHeld = true;
+  practiceAxis = 0;
+  rootMotion.reset();
+  if (paused) applyStatus('已暂停 · Esc 继续', 'warn');
+  else applyConnectionStatus();
+  refreshPracticePanel();
+  updateHud();
+}
+
+function applyPracticePose(): void {
+  for (const side of ['L', 'R'] as const) {
+    const name = `upper_arm${side}`;
+    const bone = puppet.bones.get(name)!;
+    const rest = puppet.restQuaternions.get(name)!;
+    practiceRotation.setFromAxisAngle(practiceAxisZ, side === 'L' ? -0.8 : 0.8);
+    bone.quaternion.copy(rest).multiply(practiceRotation);
+  }
+}
+
+function advancePractice(dt: number, now: number): boolean {
+  if (paused || document.hidden || dt <= 0) return false;
+  const finger = mode === 'finger-camera' ? fingerController.update(source.handSample, now) : null;
+  if (finger && finger.phase !== 'tracking') {
+    if (!practiceHeld) {
+      jumpLocomotion.hold();
+      rootMotion.reset();
+    }
+    practiceHeld = true;
+    practiceAxis = 0;
+    return false;
+  }
+  practiceHeld = false;
+  if (finger) {
+    puppet.root.position.set(followPalmX(puppet.root.position.x, finger.targetX, dt), 0.05, 0);
+  } else {
+    jumpLocomotion.update(dt, { ...practiceKeyboard.consume(), jumpPressed: false });
+  }
+  practiceAxis = puppet.root.position.x / PALM_CONTROL.stageRadius;
+  practiceSeconds += dt;
+  return true;
+}
+
+fingerPanel = new FingerPanel({
+  container: mustElement('practice'), video: videoEl,
+  onCamera: () => {
+    if (mode !== 'finger-camera') applyMode('finger-camera');
+    connection = { text: '正在加载识别模型并等待摄像头授权；也可随时切换键盘。', state: 'warn' };
+    setPaused(false);
+    source.start();
+    refreshPracticePanel();
+  },
+  onKeyboard: () => applyMode('finger-keyboard'),
+  onPause: () => setPaused(!paused),
+  onDebug: () => applyMode('manual-intent'),
+});
+
 applyMode(mode);
 
 window.addEventListener('keydown', (event) => {
-  if (event.repeat) return;
+  if (event.repeat || isTypingTarget(event.target)) return;
+  if (isPracticeMode(mode)) {
+    if (event.code === 'Escape') { event.preventDefault(); setPaused(!paused); }
+    else if (event.code === 'KeyR') resetPose();
+    else if (event.code === 'KeyM') cycleMode();
+    return;
+  }
   if (event.code === 'Space') {
     event.preventDefault();
     paused = !paused;
@@ -592,53 +776,59 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  strings.setResolution(window.innerWidth, window.innerHeight);
+window.addEventListener('resize', resizeStage);
+window.addEventListener('blur', () => {
+  if (isPracticeMode(mode) && (mode === 'finger-keyboard' || source.isReady)) setPaused(true);
 });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && isPracticeMode(mode) && (mode === 'finger-keyboard' || source.isReady)) setPaused(true);
+});
+window.addEventListener('pagehide', () => source.stop());
 
 const clock = new THREE.Clock();
-const followScratch = new THREE.Vector3();
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.1);
+  const frameDelta = Math.min(clock.getDelta(), 0.1);
+  const dt = isPracticeMode(mode) && discardPracticeDelta ? 0 : frameDelta;
+  discardPracticeDelta = false;
   const elapsed = clock.elapsedTime;
 
-  if (!paused) {
-    let intent = noIntent;
-    if (mode === 'manual-intent') {
-      intent = manualInput.intent;
+  if (!paused && stagePose === 'live') {
+    let advancing = true;
+    if (isPracticeMode(mode)) {
+      advancing = advancePractice(dt, now);
     } else {
-      const pose =
-        mode === 'manual-pose' ? manualPose.landmarks : source.frame.pose;
-      const aspect = mode === 'manual-pose' ? 1 : source.aspect;
-      lastGesture = recognizer.update(dt, pose, aspect);
-      intent = lastGesture.intent;
+      let intent = noIntent;
+      if (mode === 'manual-intent') intent = manualInput.intent;
+      else {
+        const pose = mode === 'manual-pose' ? manualPose.landmarks : source.frame.pose;
+        const aspect = mode === 'manual-pose' ? 1 : source.aspect;
+        lastGesture = recognizer.update(dt, pose, aspect);
+        intent = lastGesture.intent;
+      }
+      locomotion.update(dt, intent);
     }
-    locomotion.update(dt, intent);
-    rootMotion.update(dt);
-    driver.update(dt, mode === 'camera' ? source.frame : emptyFrame);
-    springs.update(dt, rootMotion);
-    legSpring.update(dt, rootMotion);
-    controlBar.update(dt, puppet.root.position, rootMotion);
+    if (advancing) {
+      rootMotion.update(dt);
+      if (isPracticeMode(mode)) applyPracticePose();
+      else driver.update(dt, mode === 'camera' ? source.frame : emptyFrame);
+      springs.update(dt, rootMotion);
+      legSpring.update(dt, rootMotion);
+      controlBar.update(dt, puppet.root.position, rootMotion);
+      strings.update(dt);
+    }
+  } else if (stagePose !== 'live') {
     strings.update(dt);
   }
 
+  stage.spot.target.position.set(puppet.root.position.x, puppet.root.position.y + 0.9, 0);
   stage.update(dt, elapsed);
 
-  if (followPuppet) {
-    followScratch.set(
-      puppet.root.position.x,
-      puppet.root.position.y + 0.85,
-      puppet.root.position.z,
-    );
-    followScratch.sub(controls.target).multiplyScalar(0.08);
-    controls.target.add(followScratch);
-    camera.position.add(followScratch);
+  if (stageView === 'game' && !isPracticeMode(mode)) {
+    camera.position.x = controls.target.x = puppet.root.position.x;
+    camera.position.y = controls.target.y = puppet.root.position.y + 0.9;
+    camera.lookAt(controls.target);
   }
 
   const height = puppet.root.position.y;
@@ -647,7 +837,12 @@ function animate(now: number): void {
   contactShadow.scale.setScalar(shadowScale);
   contactShadowMaterial.opacity = 0.85 * shadowScale;
 
-  controls.update();
+  if (stageView === 'panorama' && !isPracticeMode(mode)) controls.update();
+  if (isPracticeMode(mode)) {
+    refreshPracticePanel();
+    fingerPanel?.drawHand(mode === 'finger-camera' ? source.handSample : null, now);
+  }
+  renderer.info.reset();
   renderer.render(scene, camera);
 
   hudFrames += 1;
@@ -685,6 +880,10 @@ window.__PUPPET_DEBUG__ = {
   audio,
   source,
   locomotion,
+  jumpLocomotion,
+  fingerController,
+  practiceKeyboard,
+  setPaused,
   manualInput,
   manualPose,
   recognizer,
@@ -723,13 +922,19 @@ window.__PUPPET_DEBUG__ = {
     return stage.look;
   },
   setFollow: (follow: boolean) => {
-    followPuppet = follow;
+    setStageView(follow ? 'game' : 'panorama');
     stagePanel.refresh();
-    return followPuppet;
+    return stageView === 'game';
   },
+  setStageView: (view: StageView) => { setStageView(view); stagePanel.refresh(); },
+  setStageAspect: (aspect: StageAspect) => { stageAspect = aspect; resizeStage(); stagePanel.refresh(); },
+  setStagePose,
   getState: () => ({
     mode,
-    follow: followPuppet,
+    follow: stageView === 'game',
+    stageView,
+    stageAspect,
+    stagePose,
     stageLook: { ...stage.look },
     active:
       mode === 'manual-intent'
@@ -742,7 +947,11 @@ window.__PUPPET_DEBUG__ = {
     releaseTimer: lastGesture?.releaseTimer ?? 0,
     pose: manualPose.poseName,
     manualIntent: manualInput.kind,
-    root: locomotion.state,
+    root: mode === 'finger-camera'
+      ? { x: puppet.root.position.x, y: puppet.root.position.y, vx: rootMotion.velocity.x, vy: 0, grounded: true }
+      : mode === 'finger-keyboard' ? jumpLocomotion.state : locomotion.state,
+    finger: fingerController.state,
+    practice: { seconds: practiceSeconds, axisX: practiceAxis, held: practiceHeld },
     rootMotion: rootMotion.snapshot(),
     legSpring: legSpring.debugSnapshot(),
     soleY: soleClearance(),

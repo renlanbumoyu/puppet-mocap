@@ -29,7 +29,7 @@ self.onmessage = function (e) {
                 msg.bitmap?.close?.();
                 return;
             }
-            detect(msg.bitmap, msg.timestamp);
+            detect(msg.bitmap, msg.timestamp, msg.handsOnly === true);
             break;
     }
 };
@@ -40,8 +40,9 @@ self.onmessage = function (e) {
 async function initModels(config) {
     try {
         const loadHands = config.hands === true;
+        const loadPose = config.pose !== false;
         const complexity = config.complexity || 'lite';
-        const total = loadHands ? 2 : 1;
+        const total = Number(loadHands) + Number(loadPose);
         console.log(`[Worker] 开始加载 MediaPipe (复杂度: ${complexity}, 手部: ${loadHands ? '是' : '否'})...`);
 
         const base = self.location.origin + self.location.pathname.replace(/\/[^/]*$/, '/');
@@ -57,7 +58,7 @@ async function initModels(config) {
         const poseModel = base + 'models/pose_landmarker_' + complexity + '.task';
 
         // 姿态 + 手部：必须用 Promise.all 一次性创建，不能分开
-        if (loadHands) {
+        if (loadHands && loadPose) {
             const [pose, hand] = await Promise.all([
                 PoseLandmarker.createFromOptions(vision, {
                     baseOptions: {
@@ -80,6 +81,17 @@ async function initModels(config) {
             handLandmarker = hand;
             self.postMessage({ type: 'loadProgress', loaded: 2, total });
             console.log('[Worker] 姿态 + 手部模型就绪');
+        } else if (loadHands) {
+            handLandmarker = await HandLandmarker.createFromOptions(vision, {
+                baseOptions: {
+                    modelAssetPath: base + 'models/hand_landmarker.task',
+                    delegate: 'GPU',
+                },
+                runningMode: 'VIDEO',
+                numHands: 2,
+            });
+            self.postMessage({ type: 'loadProgress', loaded: 1, total });
+            console.log('[Worker] 手部模型就绪');
         } else {
             poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
                 baseOptions: {
@@ -105,13 +117,13 @@ async function initModels(config) {
 // ═══════════════════════════════════════════════════════
 // 帧检测
 // ═══════════════════════════════════════════════════════
-function detect(bitmap, timestamp) {
+function detect(bitmap, timestamp, handsOnly) {
     try {
-        if (!poseLandmarker) return;
+        if (!poseLandmarker && !handLandmarker) return;
 
-        // 姿态（始终运行）
-        const poseResult = poseLandmarker.detectForVideo(bitmap, timestamp);
-        const poseLandmarks = poseResult.landmarks?.[0] ?? null;
+        const poseLandmarks = !handsOnly && poseLandmarker
+            ? poseLandmarker.detectForVideo(bitmap, timestamp).landmarks?.[0] ?? null
+            : null;
 
         // 手部（仅加载了才运行）
         let handLandmarks = [];

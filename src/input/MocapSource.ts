@@ -1,6 +1,7 @@
 import type { LandmarkLike } from '../ik';
 import type { MocapFrame, MocapSourceOptions } from '../motion/types';
 import { StableDataHandSmoother, StableDataPoseSmoother } from './StableDataSmoother';
+import type { HandSample } from './FingerController';
 
 interface WorkerResults {
   type: 'results';
@@ -35,6 +36,22 @@ export class MocapSource {
   private sending = false;
   private stopped = false;
   private readyNotified = false;
+  private generation = 0;
+  private sampleId = 0;
+  private latestHandSample: HandSample | null = null;
+  private handsOnly = false;
+  private videoFrameId: number | null = null;
+  private lastVideoTime = -1;
+
+  get handSample(): HandSample | null {
+    return this.latestHandSample;
+  }
+
+  setHandsOnly(value: boolean): void {
+    if (value === this.handsOnly) return;
+    if (this.worker) this.stop();
+    this.handsOnly = value;
+  }
 
   constructor(private readonly options: MocapSourceOptions) {}
 
@@ -49,6 +66,8 @@ export class MocapSource {
 
   start(): void {
     if (this.worker) return;
+    this.stopped = false;
+    const generation = ++this.generation;
 
     const worker = new Worker(import.meta.env.BASE_URL + 'detection.worker.js', {
       type: 'module',
@@ -56,6 +75,7 @@ export class MocapSource {
     this.worker = worker;
 
     worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
+      if (generation !== this.generation) return;
       const msg = event.data;
       switch (msg.type) {
         case 'ready':
@@ -70,31 +90,46 @@ export class MocapSource {
           this.consumeResults(msg);
           break;
         case 'error':
-          this.sending = false;
-          this.options.onError?.(msg.error);
+          this.fail(msg.error);
           break;
       }
+    };
+    worker.onerror = () => {
+      if (generation === this.generation) this.fail('识别进程启动失败，请重试或使用键盘');
     };
 
     worker.postMessage({
       type: 'init',
       config: {
         hands: this.options.hands === true,
+        pose: !this.handsOnly,
         complexity: this.options.complexity ?? 'lite',
       },
     });
 
-    void this.openCamera();
+    void this.openCamera(generation);
   }
 
   stop(): void {
     this.stopped = true;
+    this.generation++;
+    this.workerReady = false;
+    this.cameraReady = false;
+    this.readyNotified = false;
+    this.sending = false;
+    this.latestHandSample = null;
+    this.lastVideoTime = -1;
+    if (this.videoFrameId !== null) {
+      this.options.video.cancelVideoFrameCallback(this.videoFrameId);
+      this.videoFrameId = null;
+    }
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
     this.stream?.getTracks().forEach((track) => track.stop());
     this.stream = null;
+    this.options.video.srcObject = null;
     this.worker?.terminate();
     this.worker = null;
     this.frame.pose = null;
@@ -109,8 +144,19 @@ export class MocapSource {
       const pose = this.poseSmoother.smooth(
         msg.pose as Array<LandmarkLike & { visibility: number }>,
       );
-      if (pose) this.frame.pose = pose;
+      this.frame.pose = pose;
+    } else {
+      this.frame.pose = null;
     }
+    this.latestHandSample = {
+      id: ++this.sampleId,
+      capturedAt: msg.timestamp,
+      aspect: this.aspect,
+      hands: (msg.hands ?? []).map((landmarks, i) => ({
+        landmarks,
+        handedness: msg.handedness?.[i]?.[0]?.categoryName ?? '',
+      })),
+    };
 
     let leftHand: MocapFrame['leftHand'] = null;
     let rightHand: MocapFrame['rightHand'] = null;
@@ -135,13 +181,18 @@ export class MocapSource {
     this.frame.rightHand = rightHand;
   }
 
-  private async openCamera(): Promise<void> {
+  private fail(message: string): void {
+    this.stop();
+    this.options.onError?.(message);
+  }
+
+  private async openCamera(generation: number): Promise<void> {
     const mediaDevices = navigator.mediaDevices;
     if (!mediaDevices?.getUserMedia) {
       const message = window.isSecureContext
         ? '当前浏览器不支持摄像头 API，请更换 Chrome/Edge'
         : '摄像头需要 HTTPS 或 localhost，当前地址不是安全上下文';
-      this.options.onError?.(message);
+      this.fail(message);
       return;
     }
 
@@ -155,7 +206,7 @@ export class MocapSource {
         },
       });
 
-      if (this.stopped) {
+      if (this.stopped || generation !== this.generation) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -165,7 +216,7 @@ export class MocapSource {
       video.srcObject = stream;
 
       const onLoaded = () => {
-        if (this.stopped) return;
+        if (this.stopped || generation !== this.generation) return;
         this.cameraReady = true;
         this.notifyReady();
         this.detectFrame();
@@ -177,38 +228,38 @@ export class MocapSource {
         video.addEventListener('loadeddata', onLoaded, { once: true });
       }
     } catch (error) {
+      if (generation !== this.generation) return;
       console.warn('摄像头初始化失败', error);
-      this.options.onError?.('摄像头访问失败，请检查浏览器权限设置');
+      this.fail('摄像头访问失败，请检查浏览器权限设置，或切换键盘练习');
     }
   }
 
-  private detectFrame = (): void => {
+  private detectFrame = (timestamp = performance.now()): void => {
     if (this.stopped) return;
-
     const video = this.options.video;
-    if (
-      this.workerReady &&
-      this.worker &&
-      !this.sending &&
-      video.readyState >= 2
-    ) {
-      this.sending = true;
-      const timestamp = performance.now();
-      createImageBitmap(video)
-        .then((bitmap) => {
-          if (this.stopped || !this.worker) {
-            bitmap.close();
-            this.sending = false;
-            return;
-          }
-          this.worker.postMessage({ type: 'detect', bitmap, timestamp }, [bitmap]);
-        })
-        .catch(() => {
-          this.sending = false;
-        });
+    if (video.requestVideoFrameCallback) {
+      this.videoFrameId = video.requestVideoFrameCallback(this.detectFrame);
+    } else {
+      this.rafId = requestAnimationFrame(this.detectFrame);
     }
+    if (document.hidden || !this.workerReady || !this.worker || this.sending ||
+      video.readyState < 2 || video.currentTime === this.lastVideoTime) return;
 
-    this.rafId = requestAnimationFrame(this.detectFrame);
+    this.lastVideoTime = video.currentTime;
+    this.sending = true;
+    const worker = this.worker;
+    const generation = this.generation;
+    createImageBitmap(video)
+      .then((bitmap) => {
+        if (this.stopped || generation !== this.generation) {
+          bitmap.close();
+          return;
+        }
+        worker.postMessage({ type: 'detect', bitmap, timestamp, handsOnly: this.handsOnly }, [bitmap]);
+      })
+      .catch(() => {
+        if (generation === this.generation) this.sending = false;
+      });
   };
 
   private notifyReady(): void {

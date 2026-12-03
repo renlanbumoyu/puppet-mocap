@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#151d19" />
+    <title>鎏金壁灯 · 资产工作室</title>
+  </head>
+  <body>
+    <div class="atelier">
+      <header class="masthead">
+        <div class="identity">
+          <span class="monogram" aria-hidden="true">T</span>
+          <div>
+            <p class="eyebrow">THÉÂTRE / ASSET ATELIER</p>
+            <h1>鎏金壁灯 <span>资产工作室</span></h1>
+          </div>
+        </div>
+        <div class="collection"><span>剧院装饰系列</span><span class="eyebrow">OBJECT / 001</span></div>
+      </header>
+
+      <main class="workspace">
+        <section class="stage" aria-label="壁灯三维预览">
+          <div class="stage-heading">
+            <span><span class="index">01</span> 资产视窗</span>
+            <span class="live-status"><i aria-hidden="true"></i><span id="render-status">准备中</span></span>
+          </div>
+          <div id="render-surface" class="render-surface">
+            <div class="stage-caption" aria-hidden="true"><span>GILDED SCONCE</span><span>三臂烛式 · 鎏金雕饰</span></div>
+            <p id="stage-message" class="stage-message" role="status">正在准备材质与灯光…</p>
+            <span id="view-name" class="view-name">三分之四视角</span>
+          </div>
+          <div class="stage-toolbar">
+            <div class="camera-controls" role="group" aria-label="预设镜头">
+              <span class="toolbar-label">镜头</span>
+              <button type="button" data-view="front" aria-pressed="false">正面</button>
+              <button type="button" data-view="quarter" aria-pressed="true">3/4</button>
+              <button type="button" data-view="detail" aria-pressed="false">细节</button>
+            </div>
+            <button type="button" id="turntable" class="turntable" aria-pressed="false">
+              <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M15.8 7A6.2 6.2 0 1 0 16 12M16 3.5V7h-3.5" /></svg>
+              缓慢转台
+            </button>
+            <p id="orbit-hint" class="orbit-hint">拖拽旋转 · 滚轮 / 双指缩放 · 右键平移<span>可绕至背面检查</span></p>
+          </div>
+        </section>
+
+        <aside class="inspector" aria-label="资产检查器">
+          <div class="inspector-heading">
+            <div><p class="eyebrow">THE INSPECTOR</p><h2>材质与光影</h2></div>
+            <button type="button" id="reset" class="reset-button" title="重置镜头、表面与灯光">重置</button>
+          </div>
+
+          <section class="control-section" aria-labelledby="surface-heading">
+            <h3 id="surface-heading"><span class="index">02</span> 表面检查</h3>
+            <div class="surface-controls" role="group" aria-label="表面模式">
+              <button type="button" data-surface="gilded" aria-pressed="true"><i class="swatch gilded" aria-hidden="true"></i>鎏金</button>
+              <button type="button" data-surface="clay" aria-pressed="false"><i class="swatch clay" aria-hidden="true"></i>素模</button>
+              <button type="button" data-surface="wireframe" aria-pressed="false"><i class="swatch wireframe" aria-hidden="true"></i>线框</button>
+            </div>
+            <p id="surface-description" class="control-note">检查金属反射、雕饰层次与表面粗糙度。</p>
+          </section>
+
+          <section class="control-section" aria-labelledby="lighting-heading">
+            <h3 id="lighting-heading"><span class="index">03</span> 灯光环境</h3>
+            <div class="toggle-row">
+              <span id="flame-label">三支烛火</span>
+              <button type="button" id="flame-toggle" class="toggle" aria-labelledby="flame-label" aria-pressed="true"><span aria-hidden="true">开启</span><i aria-hidden="true"></i></button>
+            </div>
+            <div class="range-control">
+              <div class="range-label"><label for="candle-intensity">烛光亮度</label><output id="candle-output" for="candle-intensity">100%</output></div>
+              <input id="candle-intensity" type="range" min="0" max="200" step="5" value="100" />
+            </div>
+            <div class="range-control">
+              <div class="range-label"><label for="exposure">画面曝光</label><output id="exposure-output" for="exposure">0.95</output></div>
+              <input id="exposure" type="range" min="0.5" max="2" step="0.05" value="0.95" />
+            </div>
+            <div class="toggle-row wall-row">
+              <span id="wall-label">抹灰墙面</span>
+              <button type="button" id="wall-toggle" class="toggle" aria-labelledby="wall-label" aria-pressed="true"><span aria-hidden="true">显示</span><i aria-hidden="true"></i></button>
+            </div>
+            <p id="wall-note" class="control-note">绕至侧后方时自动隐去墙面。</p>
+          </section>
+
+          <section class="control-section performance" aria-labelledby="performance-heading">
+            <h3 id="performance-heading"><span class="index">04</span> 性能实测</h3>
+            <div class="metric-heading"><span>资产统计</span><span>合批后 · 不含环境</span></div>
+            <dl class="metrics asset-metrics">
+              <div><dt>三角形</dt><dd id="asset-triangles">—</dd></div>
+              <div><dt>Draw calls</dt><dd id="asset-calls">—</dd></div>
+              <div><dt>材质</dt><dd id="asset-materials">—</dd></div>
+            </dl>
+            <div class="metric-heading actual-heading"><span>整个场景 / 实际帧</span><span class="live-word">LIVE</span></div>
+            <dl class="metrics scene-metrics">
+              <div><dt>三角形 / 帧</dt><dd id="scene-triangles">—</dd></div>
+              <div><dt>Calls / 帧</dt><dd id="scene-calls">—</dd></div>
+              <div><dt>FPS · 近 2 秒</dt><dd id="fps">—</dd></div>
+            </dl>
+            <p class="control-note stats-note">实际帧包含环境、阴影与透射通道；线框以线段绘制。FPS 为近 2 秒滚动均值。</p>
+          </section>
+          <div class="inspector-footnote"><span class="tiny-rule" aria-hidden="true"></span>环境反射 · 柔光布光 · 实时渲染</div>
+        </aside>
+      </main>
+      <footer class="page-footer"><span>独立资产检视 / 不影响主场景</span><span>FORM · MATERIAL · LIGHT</span></footer>
+    </div>
+    <noscript>请启用 JavaScript 以查看可旋转的三维壁灯。</noscript>
+    <script type="module" src="/src/scene/sconcePreview.ts"></script>
+  </body>
+</html>

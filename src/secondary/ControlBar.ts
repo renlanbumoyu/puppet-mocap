@@ -26,6 +26,11 @@ export class ControlBar {
   private readonly tiltZ: ScalarSpring;
   private readonly tiltX: ScalarSpring;
   private enabled = true;
+  private followBounds: Vec3Like | null = null;
+
+  setFollowBounds(bounds: Vec3Like | null): void {
+    this.followBounds = bounds;
+  }
 
   constructor(initialRoot: Vec3Like, options: ControlBarOptions = {}) {
     this.height = options.height ?? 1.6;
@@ -83,6 +88,15 @@ export class ControlBar {
     this.px.step(root.x, step);
     this.py.step(root.y + this.height, step);
     this.pz.step(root.z + this.behind, step);
+    if (this.followBounds) {
+      const limit = (spring: ScalarSpring, target: number, radius: number): void => {
+        const bounded = THREE.MathUtils.clamp(spring.value, target - radius, target + radius);
+        if (bounded !== spring.value) spring.reset(bounded);
+      };
+      limit(this.px, root.x, this.followBounds.x);
+      limit(this.py, root.y + this.height, this.followBounds.y);
+      limit(this.pz, root.z + this.behind, this.followBounds.z);
+    }
     this.tiltZ.step(Math.atan(-motion.acceleration.x / G), step);
     this.tiltX.step(Math.atan(motion.acceleration.z / G), step);
     this.syncTransform();
